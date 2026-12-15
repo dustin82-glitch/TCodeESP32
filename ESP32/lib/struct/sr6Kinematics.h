@@ -11,11 +11,11 @@
 // servo sits at its ZERO pulse, link length L and the receiver-frame joint P.
 // Horn angle theta is a right-hand rotation about u measured from d0. The link
 // constraint |S + r(cos(th) d0 + sin(th) (u x d0)) - Pw| = L reduces to
-// a cos(th) + b sin(th) = c, solved in closed form; the branch nearest a reference
-// angle (previous frame, or home) is chosen for continuity.
+// a cos(th) + b sin(th) = c. Each linkage stays on its assembled branch.
 
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #define SR6_LEG_COUNT 6
 
@@ -91,7 +91,7 @@ struct SR6Leg {
 
 struct SR6Command {
     float stroke, surge, sway;  // mm along strokeDir/surgeDir/swayDir
-    float rollDeg, pitchDeg, yawDeg;
+    float rollDeg, pitchDeg, twistDeg; // separate T-wist spindle, not platform yaw
 };
 
 struct SR6Pose {
@@ -107,6 +107,10 @@ struct SR6Solution {
 
 struct SR6KinematicsSettings
 {
+    static constexpr int MIN_US = 500, MAX_US = 2500;
+    int maxServoRangeDeg = 270;
+    int zeroUs[SR6_LEG_COUNT] = {1500, 1500, 1500, 1500, 1500, 1500};
+    int usPerRad() const { return 114592 / maxServoRangeDeg; }
     // Axis conventions (base frame unit vectors)
     SR6Vec3 strokeDir, upDir, surgeDir, swayDir, pitchAxis, rollAxis;
     // Receiver
@@ -116,6 +120,8 @@ struct SR6KinematicsSettings
     SR6Vec3 tcpTiltDeg;         // tool-frame tilt about receiver X,Y,Z (deg, Euler XYZ: R = Rx*Ry*Rz)
     // T-Code scaling (half ranges) and rotation centre
     float strokeHalfMm, surgeHalfMm, swayHalfMm, rollHalfDeg, pitchHalfDeg;
+    float twistHalfDeg = 90;
+    bool compensateTwist = false;
     bool rotateAboutPivot;      // false = rotate about the TCP (orifice)
     SR6Leg legs[SR6_LEG_COUNT];
 
@@ -226,13 +232,17 @@ struct SR6KinematicsSettings
         SR6Vec3 sDir = mul(Rt, unit(strokeDir)), suDir = mul(Rt, unit(surgeDir)), swDir = mul(Rt, unit(swayDir));
         Mat3 Rp = axisAngle(mul(Rt, unit(pitchAxis)), cmd.pitchDeg * DEG_TO_RAD_F);
         Mat3 Rr = axisAngle(mul(Rt, unit(rollAxis)), cmd.rollDeg * DEG_TO_RAD_F);
-        Mat3 Ry = axisAngle(sDir, cmd.yawDeg * DEG_TO_RAD_F);
-        Mat3 R = mul(mul(Ry, mul(Rr, Rp)), R0);
-        SR6Vec3 t = add(homePosition, add(scale(sDir, cmd.stroke), add(scale(suDir, cmd.surge), scale(swDir, cmd.sway))));
+        Mat3 R = mul(mul(Rr, Rp), R0);
+        SR6Vec3 strokeAxis = mul(R, mulT(R0, sDir));
+        SR6Vec3 t = add(homePosition, add(scale(strokeAxis, cmd.stroke), add(scale(suDir, cmd.surge), scale(swDir, cmd.sway))));
         SR6Vec3 centre = rotateAboutPivot ? SR6Vec3{ 0, 0, 0 } : tcpOffset;
         SR6Pose pose;
         pose.R = R;
         pose.pos = add(t, sub(mul(R0, centre), mul(R, centre)));
+        if (compensateTwist && cmd.twistDeg != 0) {
+            Mat3 spin = axisAngle({0, 0, 1}, cmd.twistDeg * DEG_TO_RAD_F);
+            pose.pos = add(pose.pos, mul(R, sub(tcpOffset, mul(spin, tcpOffset))));
+        }
         return pose;
     }
 
@@ -247,7 +257,8 @@ struct SR6KinematicsSettings
         return add(l.servo, scale(add(scale(l.hornZeroDir, cosf(theta)), scale(e, sinf(theta))), l.hornRadius));
     }
 
-    // Closed-form single-leg solve; picks the branch nearest thetaRef.
+    // Lower arms point away from the orifice, upper and pitch arms toward it.
+    // Changing the spline angle changes the pulse, not the assembly branch.
     float solveLeg(int i, const SR6Vec3& Pw, float thetaRef, bool& ok) const {
         using namespace SR6Math;
         const SR6Leg& l = legs[i];
@@ -258,32 +269,56 @@ struct SR6KinematicsSettings
         float b = 2.0f * r * dot(e, w);
         float c = dot(w, w) + r * r - l.linkLength * l.linkLength;
         float m = sqrtf(a * a + b * b);
+        ok = false;
+        if (!isfinite(m) || !isfinite(c) || m <= 1e-9f) return thetaRef;
         float phi = atan2f(b, a);
         ok = true;
-        float ratio = m > 1e-9f ? c / m : 2.0f;
+        float ratio = c / m;
         if (ratio > 1.0f) { ratio = 1.0f; ok = false; }
         if (ratio < -1.0f) { ratio = -1.0f; ok = false; }
         float delta = acosf(ratio);
-        float c1 = phi + delta, c2 = phi - delta;
-        float e1 = fabsf(wrapPi(c1 - thetaRef)), e2 = fabsf(wrapPi(c2 - thetaRef));
-        return wrapPi(e1 <= e2 ? c1 : c2);
+        float branch = (i < 2 ? 1.0f : -1.0f) * hornAngleSign(i);
+        return thetaRef + wrapPi(phi + branch * delta - thetaRef);
     }
 
-    // Solve all legs for a command. thetaRef may be null (uses home angles).
-    void solve(const SR6Command& cmd, const float* thetaRef, SR6Solution& out) const {
+    void solve(const SR6Command& cmd, SR6Solution& out) const {
         SR6Pose pose = poseFromCommand(cmd);
         out.allOk = true;
         for (int i = 0; i < SR6_LEG_COUNT; i++) {
             SR6Vec3 Pw = platformJointWorld(i, pose);
-            float ref = thetaRef ? thetaRef[i] : legs[i].homeTheta;
-            out.theta[i] = solveLeg(i, Pw, ref, out.ok[i]);
+            out.theta[i] = solveLeg(i, Pw, legs[i].homeTheta, out.ok[i]);
+            if (!pulseAllowed(i, out.theta[i])) out.ok[i] = false;
             if (!out.ok[i]) out.allOk = false;
         }
+
+    }
+
+    bool pulseAllowed(int i, float theta) const {
+        if (!isfinite(theta) || maxServoRangeDeg < 1 || maxServoRangeDeg > 360 ||
+            fabsf(theta) > maxServoRangeDeg * 0.5f * SR6Math::DEG_TO_RAD_F) return false;
+        int offset = pulseOffsetUs(i, theta, usPerRad());
+        return abs(offset) <= 1000 && zeroUs[i] + offset >= MIN_US && zeroUs[i] + offset <= MAX_US;
+    }
+
+    bool validHome() const {
+        for (int i = 0; i < SR6_LEG_COUNT; ++i)
+            if (!legs[i].homeReachable || !pulseAllowed(i, legs[i].homeTheta)) return false;
+        return true;
+    }
+
+    // Commit all six pulses together or leave the previous output unchanged.
+    bool solvePulses(const SR6Command& cmd, int us[SR6_LEG_COUNT]) const {
+        SR6Solution sol;
+        solve(cmd, sol);
+        if (!sol.allOk || !validHome()) return false;
+        for (int i = 0; i < SR6_LEG_COUNT; ++i)
+            us[i] = zeroUs[i] + pulseOffsetUs(i, sol.theta[i], usPerRad());
+        return true;
     }
 
     // Scale T-Code 0..9999 into a command (inverse flags mirror the stock firmware:
     // inverseStroke flips every axis, inversePitch additionally flips pitch).
-    SR6Command commandFromTCode(int L0, int L1, int L2, int R1, int R2, bool inverseStroke, bool inversePitch) const {
+    SR6Command commandFromTCode(int L0, int L1, int L2, int R1, int R2, bool inverseStroke, bool inversePitch, int R0 = 5000) const {
         float s = inverseStroke ? -1.0f : 1.0f;
         SR6Command c;
         c.stroke = s * (L0 - 5000) / 5000.0f * strokeHalfMm;
@@ -291,7 +326,7 @@ struct SR6KinematicsSettings
         c.sway = s * (L2 - 5000) / 5000.0f * swayHalfMm;
         c.rollDeg = s * (R1 - 5000) / 5000.0f * rollHalfDeg;
         c.pitchDeg = s * (inversePitch ? -1.0f : 1.0f) * (R2 - 5000) / 5000.0f * pitchHalfDeg;
-        c.yawDeg = 0;
+        c.twistDeg = (R0 - 5000) / 5000.0f * twistHalfDeg;
         return c;
     }
 
@@ -305,5 +340,29 @@ struct SR6KinematicsSettings
     float hornZeroFromJog(int i, int pulseOffsetUs, int usPerRad, float knownAngleDeg) const {
         float theta = (float)pulseOffsetUs / (float)usPerRad * legs[i].pulseSign;
         return SR6Math::wrapPi((knownAngleDeg - hornAngleSign(i) * theta * SR6Math::RAD_TO_DEG_F) * SR6Math::DEG_TO_RAD_F) * SR6Math::RAD_TO_DEG_F;
+    }
+};
+
+// Slew all channels by the same fraction so a rejected interval or mode change
+// cannot be followed by an instantaneous full-range output change.
+struct SR6Output {
+    int us[7] = {}; // six arm pulses and optional positional twist (5 T-Code units/us)
+    uint32_t last = 0;
+    bool initialized = false;
+
+    bool advance(const int target[7], uint32_t now, bool slow) {
+        uint32_t dt = now - last;
+        int span = 0;
+        for (int i = 0; i < 7; ++i) {
+            int d = abs(target[i] - us[i]);
+            if (d > span) span = d;
+        }
+        int step = (dt > 10 ? 10 : dt) * (slow ? 1 : 4);
+        bool reached = !initialized || span <= step;
+        for (int i = 0; i < 7; ++i)
+            us[i] = !initialized || span <= step ? target[i] : us[i] + (int)lroundf((target[i]-us[i]) * (float)step / span);
+        last = now;
+        initialized = true;
+        return reached;
     }
 };

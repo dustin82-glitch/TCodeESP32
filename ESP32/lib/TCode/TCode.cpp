@@ -173,6 +173,7 @@ int TCode::read() {
 
 // Stop all channels
 void TCode::stopAll() {
+    ++_stopGeneration;
     for (uint8_t i = 0; i < 10; ++i) {
         if (_Lin[i]) _Lin[i]->stop();
         if (_Rot[i]) _Rot[i]->stop();

@@ -94,6 +94,7 @@ public:
 
     // All stop command, used by DSTOP
     void stopAll();
+    uint32_t stopGeneration() const { return _stopGeneration; }
 
 
 protected:
@@ -106,6 +107,7 @@ private:
     Axis* _Vib[10] = {nullptr};
     Axis* _Aux[10] = {nullptr};
     uint8_t _count = 0;
+    uint32_t _stopGeneration = 0;
 
     // Parser buffer
     char _cmdBuffer[48] = {0};

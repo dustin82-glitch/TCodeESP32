@@ -213,6 +213,7 @@ public:
     void execute() override {
         if(!m_initialized) 
             return;
+        int twistCommand = -1;
         if(m_deviceType != DeviceType::TVIBE)
         {
             // Collect inputs
@@ -229,11 +230,11 @@ public:
             }
             else if(m_deviceType == DeviceType::SR6)
             {
-                executeSR6(strokeTCode, rollTCode, pitchTCode);
+                twistCommand = executeSR6(strokeTCode, rollTCode, pitchTCode);
             }
         }
 
-        executeCommon(stroke);
+        executeCommon(stroke, twistCommand);
         // Done with servo channels
 
     }
@@ -273,10 +274,11 @@ private:
     int m_pitchLeftServo_Int = -1;
     int m_pitchRightServo_Int = -1;
 
-    // Advanced kinematics state: previous horn angles for branch continuity
-    float m_sr6Theta[SR6_LEG_COUNT] = { 0 };
-    bool m_sr6ThetaValid = false;
-    uint32_t m_sr6Generation = 0;
+    SR6Output m_sr6Output;
+    bool m_sr6Transition = false;
+    bool m_sr6Advanced = false;
+    uint32_t m_sr6StopGeneration = 0;
+    bool m_sr6Stopped = false;
     unsigned long m_sr6LastUnreachableLog = 0;
 
     // Position variables
@@ -330,21 +332,84 @@ private:
     //  - calibration mode: raw pulses from SettingsHandler::sr6CalibrationUs (#sr6-cal-* commands)
     //  - advanced kinematics: full 3D six-leg solver (lib/struct/sr6Kinematics.h)
     //  - stock kinematics: TempestMAx planar model (default)
-    void executeSR6(int strokeTcode, int rollTcode, int pitchTcode)
+    // -2: hold positional twist or stop a velocity drive; otherwise synchronized R0.
+    int executeSR6(int strokeTcode, int rollTcode, int pitchTcode)
     {
+        std::unique_lock<std::mutex> lock(SettingsHandler::sr6Mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return -2;
+        bool advanced = m_settingsFactory->getSr6AdvancedKinematics();
+        bool calibration = SettingsHandler::sr6CalibrationMode;
+        const auto& k = SettingsHandler::sr6Kinematics;
+        bool coupled = advanced && k.compensateTwist;
+        if (m_sr6StopGeneration != m_tcode->stopGeneration()) {
+            m_sr6StopGeneration = m_tcode->stopGeneration();
+            m_sr6Stopped = true;
+            if (calibration && m_sr6Output.initialized) {
+                memcpy(SettingsHandler::sr6CalibrationUs, m_sr6Output.us, sizeof(SettingsHandler::sr6CalibrationUs));
+                SettingsHandler::sr6AtTarget = true;
+            }
+            return -2;
+        }
+        if (SettingsHandler::getMotionPaused()) return -2;
+        if (m_sr6Stopped) {
+            if (calibration) {
+                if (SettingsHandler::sr6AtTarget) return -2;
+            } else if (stroke->stopped() && surge->stopped() && sway->stopped() &&
+                       roll->stopped() && pitch->stopped() && (!coupled || twistStopped())) {
+                if (!coupled && !twistStopped() && (!advanced || SettingsHandler::sr6Ready)) {
+                    int twist = readTwist();
+                    m_sr6Output.us[6] = twist / 5;
+                    return twist;
+                }
+                return -2;
+            }
+            m_sr6Stopped = false;
+        }
+        if (!calibration && (SettingsHandler::sr6ResetMotion || advanced != m_sr6Advanced)) {
+            // Reset buffered commands and live interpolation, not just the instantaneous position.
+            for (Axis* axis : {stroke, surge, sway, roll, pitch}) *axis = Axis(TCODE_MID);
+            resetTwist();
+            strokeTcode = rollTcode = pitchTcode = TCODE_MID;
+            SettingsHandler::sr6ResetMotion = false;
+            m_sr6Advanced = advanced;
+            m_sr6Transition = true;
+        }
         surgeTCode = channelRead(TCODE_CHANNEL_SURGE, surge);
         swayTCode = channelRead(TCODE_CHANNEL_SWAY, sway);
-        int us[SR6_LEG_COUNT];
-        if (SettingsHandler::sr6CalibrationMode) {
+        int us[7] = {};
+        bool holdTwist = twistStopped() && !calibration && !m_sr6Transition;
+        int r0 = calibration || m_sr6Transition ? TCODE_MID :
+            holdTwist ? (m_sr6Output.initialized ? m_sr6Output.us[6] * 5 : TCODE_MID) : readTwist();
+        if (coupled) r0 -= r0 % 5;
+        us[6] = r0 / 5;
+        if (!calibration && !m_sr6Transition && !coupled) m_sr6Output.us[6] = us[6];
+        if (calibration) {
             for (int i = 0; i < SR6_LEG_COUNT; i++) us[i] = SettingsHandler::sr6CalibrationUs[i];
-            m_sr6ThetaValid = false;
-        } else if (m_settingsFactory->getSr6AdvancedKinematics()) {
-            executeSR6Advanced(strokeTcode, rollTcode, pitchTcode, us);
+        } else if (advanced) {
+            if (!SettingsHandler::sr6Ready) return -2;
+            if (coupled && !positionalTwist()) {
+                warnSR6("Twist compensation requires a positional twist servo without feedback");
+                return -2;
+            }
+            SR6Command cmd = m_sr6Transition ? SR6Command{} :
+                k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
+                    m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch(), r0);
+            if (!k.solvePulses(cmd, us)) {
+                warnSR6("Pose outside reach or travel; holding last output");
+                return coupled || holdTwist ? -2 : r0;
+            }
         } else {
+            if (m_sr6Transition) strokeTcode = rollTcode = pitchTcode = surgeTCode = swayTCode = TCODE_MID;
             executeSR6Stock(strokeTcode, rollTcode, pitchTcode, us);
-            m_sr6ThetaValid = false;
         }
-        writeSR6Servos(us);
+        bool transition = m_sr6Transition;
+        if (!advanced && !calibration && !transition) m_sr6Output.initialized = false;
+        bool reached = m_sr6Output.advance(us, millis(), calibration || transition);
+        writeSR6Servos(m_sr6Output.us);
+        if (calibration) SettingsHandler::sr6AtTarget = reached;
+        else if (reached) m_sr6Transition = false;
+        if (calibration || transition) return positionalTwist() ? m_sr6Output.us[6] * 5 : -2;
+        return coupled ? m_sr6Output.us[6] * 5 : holdTwist ? -2 : r0;
     }
 
     void sr6ServoZeros(int zeros[SR6_LEG_COUNT])
@@ -397,38 +462,12 @@ private:
         us[5] = constrain(zeros[5] + pitchRightValue, zeros[5] - 1000, zeros[5] + 600);
     }
 
-    // Full six-leg inverse kinematics. Geometry comes from SettingsHandler::sr6Kinematics
-    // (/sr6Kinematics.json), edited with tools/sr6-editor and calibrated with the
-    // SR6 calibration page. T-Code is scaled by the configured half ranges and the pose
-    // is defined around the TCP (orifice) or the receiver pivot.
-    void executeSR6Advanced(int strokeTcode, int rollTcode, int pitchTcode, int us[SR6_LEG_COUNT])
+    void warnSR6(const char* reason)
     {
-        const SR6KinematicsSettings& k = SettingsHandler::sr6Kinematics;
-        if (m_sr6Generation != SettingsHandler::sr6KinematicsGeneration) {
-            m_sr6Generation = SettingsHandler::sr6KinematicsGeneration;
-            m_sr6ThetaValid = false;
-        }
-        SR6Command cmd = k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
-            m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch());
-        SR6Solution sol;
-        k.solve(cmd, m_sr6ThetaValid ? m_sr6Theta : nullptr, sol);
-        int zeros[SR6_LEG_COUNT];
-        sr6ServoZeros(zeros);
-        for (int i = 0; i < SR6_LEG_COUNT; i++) {
-            m_sr6Theta[i] = sol.theta[i];
-            int offset = k.pulseOffsetUs(i, sol.theta[i], ms_per_rad);
-            us[i] = constrain(zeros[i] + offset, zeros[i] - 1000, zeros[i] + 1000);
-        }
-        m_sr6ThetaValid = true;
-        if (!sol.allOk) {
-            unsigned long now = millis();
-            if (now - m_sr6LastUnreachableLog > 1000) {
-                m_sr6LastUnreachableLog = now;
-                LogHandler::debug(_TAG, "SR6 IK: pose out of reach L0:%d L1:%d L2:%d R1:%d R2:%d (legs %c%c%c%c%c%c)",
-                    strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
-                    sol.ok[0] ? '.' : 'x', sol.ok[1] ? '.' : 'x', sol.ok[2] ? '.' : 'x',
-                    sol.ok[3] ? '.' : 'x', sol.ok[4] ? '.' : 'x', sol.ok[5] ? '.' : 'x');
-            }
+        unsigned long now = millis();
+        if (!m_sr6LastUnreachableLog || now - m_sr6LastUnreachableLog >= 1000) {
+            m_sr6LastUnreachableLog = now;
+            LogHandler::warning(_TAG, "SR6: %s", reason);
         }
     }
 

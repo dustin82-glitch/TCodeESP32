@@ -131,7 +131,8 @@ class WebHandler : public HTTPBase {
 
             server->on("/sr6Kinematics", HTTP_GET, [this](AsyncWebServerRequest *request) 
             {
-                sendChunked(request, SR6_KINEMATICS_SETTINGS_PATH);
+                if (!SettingsHandler::sr6Ready) request->send(503, "application/json", "{\"msg\":\"Load valid SR6 geometry first\"}");
+                else sendChunked(request, SR6_KINEMATICS_SETTINGS_PATH);
             });
 
             server->on("/sr6Calibration", HTTP_GET, [this](AsyncWebServerRequest *request) 
@@ -417,10 +418,11 @@ class WebHandler : public HTTPBase {
                 const char* action = jsonObj["action"] | "";
                 char legBuf[8] = {0};
                 if (jsonObj["leg"].is<const char*>()) strlcpy(legBuf, jsonObj["leg"].as<const char*>(), sizeof(legBuf));
-                else if (!jsonObj["leg"].isNull()) snprintf(legBuf, sizeof(legBuf), "%d", jsonObj["leg"].as<int>());
-                char valueBuf[24] = {0};
-                if (!jsonObj["value"].isNull()) snprintf(valueBuf, sizeof(valueBuf), "%.4f", jsonObj["value"].as<float>());
-                bool ok = SR6Calibration::command(action, legBuf[0] ? legBuf : 0, valueBuf[0] ? valueBuf : 0);
+                else if (jsonObj["leg"].is<int>()) snprintf(legBuf, sizeof(legBuf), "%d", jsonObj["leg"].as<int>());
+                char valueBuf[32] = {0};
+                if (jsonObj["value"].is<double>()) snprintf(valueBuf, sizeof(valueBuf), "%.17g", jsonObj["value"].as<double>());
+                bool ok = (jsonObj["leg"].isUnbound() || legBuf[0]) && (jsonObj["value"].isUnbound() || valueBuf[0]) &&
+                    SR6Calibration::command(action, legBuf[0] ? legBuf : nullptr, valueBuf[0] ? valueBuf : nullptr);
                 JsonDocument doc;
                 SR6Calibration::status(doc.to<JsonObject>());
                 doc["ok"] = ok;
@@ -441,7 +443,7 @@ class WebHandler : public HTTPBase {
                 } 
                 else 
                 {
-                    AsyncWebServerResponse *response = request->beginResponse(500, "application/json", "{\"msg\":\"Error saving SR6 kinematics settings\"}");
+                    AsyncWebServerResponse *response = request->beginResponse(400, "application/json", "{\"msg\":\"Cannot save SR6 geometry: check calibration mode, fields, home reach and storage\"}");
                     request->send(response);
                 }
             });

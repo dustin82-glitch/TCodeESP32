@@ -89,6 +89,7 @@ public:
 
   // Immediately halts axis movement
   void stop();
+  bool stopped() const { return stoppedByCommand; }
 
 private:
 
@@ -99,6 +100,7 @@ private:
   MoveStyle bufferMoveStyle;    // Type of movement - default is RAMPED
   int32_t bufferGradient;       // Associated gradient parameter where approriate
   bool bufferSet;               // Flag to register if the buffer is loaded and ready
+  bool stoppedByCommand = false;
 
   // Current movement parameters
   unsigned long startTime;      // start time for the axis movement

@@ -1,0 +1,78 @@
+#pragma once
+#include <ArduinoJson.h>
+#include "sr6Kinematics.h"
+
+namespace SR6Json {
+    static const char* const names[] = {"LL","LR","UL","UR","PL","PR"};
+
+    inline bool number(JsonVariantConst value, float& out) {
+        if (!value.is<float>()) return false;
+        out = value.as<float>();
+        return isfinite(out) && fabsf(out) <= 10000;
+    }
+
+    inline bool vector(JsonVariantConst v, SR6Vec3& out, bool unit = false) {
+        return v.is<JsonArrayConst>() && v.size() == 3 && number(v[0], out.x) &&
+            number(v[1], out.y) && number(v[2], out.z) &&
+            (!unit || fabsf(SR6Math::norm(out) - 1) < 0.0001f);
+    }
+
+    inline bool validServo(const SR6KinematicsSettings& k) {
+        if (k.maxServoRangeDeg <= 0 || k.maxServoRangeDeg > 360) return false;
+        for (int zero : k.zeroUs) if (zero < k.MIN_US || zero > k.MAX_US) return false;
+        return true;
+    }
+
+    // Decode only into a private candidate. Old files inherit device pulse settings.
+    inline bool decode(JsonObjectConst json, SR6KinematicsSettings& k) {
+        using namespace SR6Math;
+        auto frame = json["frame"], receiver = json["receiver"], axes = receiver["axes"];
+        auto t = json["tcode"], legs = json["legs"], servo = json["servo"];
+        if (json["version"] != 1 || json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
+            !vector(frame["strokeDir"], k.strokeDir, true) || !vector(frame["upDir"], k.upDir, true) ||
+            !vector(frame["surgeDir"], k.surgeDir, true) || !vector(frame["swayDir"], k.swayDir, true) ||
+            !vector(frame["pitchAxis"], k.pitchAxis, true) || !vector(frame["rollAxis"], k.rollAxis, true) ||
+            !vector(receiver["homePosition"], k.homePosition) || !vector(receiver["tcpOffset"], k.tcpOffset) ||
+            !vector(axes["x"], k.recvX, true) || !vector(axes["y"], k.recvY, true) || !vector(axes["z"], k.recvZ, true) ||
+            norm(sub(cross(k.recvX, k.recvY), k.recvZ)) > 0.0001f || fabsf(dot(k.recvX,k.recvY)) > 0.0001f ||
+            norm(sub(k.strokeDir, k.recvZ)) > 0.0001f || fabsf(dot(k.strokeDir,k.upDir)) > 0.0001f ||
+            !number(t["strokeHalfMm"], k.strokeHalfMm) || !number(t["surgeHalfMm"], k.surgeHalfMm) ||
+            !number(t["swayHalfMm"], k.swayHalfMm) || !number(t["rollHalfDeg"], k.rollHalfDeg) ||
+            !number(t["pitchHalfDeg"], k.pitchHalfDeg) || k.strokeHalfMm < 0 || k.surgeHalfMm < 0 ||
+            k.swayHalfMm < 0 || k.rollHalfDeg < 0 || k.pitchHalfDeg < 0 ||
+            (t["rotationCenter"] != "tcp" && t["rotationCenter"] != "pivot")) return false;
+        k.rotateAboutPivot = t["rotationCenter"] == "pivot";
+        if (!receiver["tcpTiltDeg"].isUnbound() && !vector(receiver["tcpTiltDeg"], k.tcpTiltDeg)) return false;
+        if (!t["compensateTwist"].isUnbound()) {
+            if (!t["compensateTwist"].is<bool>()) return false;
+            k.compensateTwist = t["compensateTwist"].as<bool>();
+        }
+        if (!t["twistHalfDeg"].isUnbound() && (!number(t["twistHalfDeg"], k.twistHalfDeg) ||
+            k.twistHalfDeg == 0 || fabsf(k.twistHalfDeg) > 360)) return false;
+        if (k.compensateTwist && t["twistHalfDeg"].isUnbound()) return false;
+        if (!servo.isUnbound()) {
+            if (!servo["maxServoRangeDeg"].is<int>() || !servo["zeroUs"].is<JsonArrayConst>() ||
+                servo["zeroUs"].size() != 6) return false;
+            k.maxServoRangeDeg = servo["maxServoRangeDeg"].as<int>();
+            for (int i = 0; i < 6; ++i) {
+                if (!servo["zeroUs"][i].is<int>()) return false;
+                k.zeroUs[i] = servo["zeroUs"][i].as<int>();
+            }
+        }
+        if (!validServo(k)) return false;
+        for (int i = 0; i < 6; ++i) {
+            auto leg = legs[i];
+            SR6Leg& l = k.legs[i];
+            if (leg["name"] != names[i] || !vector(leg["servo"], l.servo) ||
+                !vector(leg["axis"], l.axis, true) || fabsf(dot(l.axis,k.strokeDir)) > 0.0001f ||
+                fabsf(dot(l.axis,k.upDir)) > 0.0001f || !vector(leg["platformJoint"], l.platformJoint) ||
+                !number(leg["hornRadius"], l.hornRadius) || l.hornRadius <= 0 ||
+                !number(leg["linkLength"], l.linkLength) || l.linkLength <= 0 ||
+                !number(leg["hornZeroAngleDeg"], l.hornZeroAngleDeg) ||
+                (leg["pulseSign"] != 1 && leg["pulseSign"] != -1)) return false;
+            l.pulseSign = leg["pulseSign"].as<int>();
+        }
+        k.finalize();
+        return k.validHome();
+    }
+}

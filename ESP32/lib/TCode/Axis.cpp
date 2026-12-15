@@ -132,6 +132,7 @@ bool Axis::setAxis()
 {
     // Skip this function and return a negative if the buffer isn't set
     if (!bufferSet) { return false; }
+    stoppedByCommand = false;
 
     // Starting position for any new movement is always the current position
     uint16_t startPosIn = getPosition();
@@ -188,6 +189,8 @@ void Axis::setPos(uint16_t pos) {
 }
 
 void Axis::stop() {
+    bufferSet = false;
+    stoppedByCommand = true;
     uint16_t pos = getPosition();
     setMotion(0,pos,pos);
 }

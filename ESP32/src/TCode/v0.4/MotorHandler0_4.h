@@ -236,11 +236,13 @@ protected:
         } 
     }
 
-    void executeCommon(Axis* stroke) 
+    void executeCommon(Axis* stroke, int twistCommand = -1)
     {
         if(!m_tcode || m_initFailed)
             return;
-        executeTwist();
+        if (twistCommand == -2) {
+            if (m_twistServoPin >= 0 && !positionalTwist()) writeTwist(0);
+        } else executeTwist(twistCommand);
         executeSqueeze();
         executeValve(stroke);
         executeVibe(0);
@@ -253,6 +255,12 @@ protected:
     }
     
 protected:
+    bool positionalTwist() const {
+        return twist && m_twistServoPin >= 0 && !m_isTwistFeedBack && !m_settingsFactory->getContinuousTwist();
+    }
+    int readTwist() { return channelRead(TCODE_CHANNEL_TWIST, twist); }
+    bool twistStopped() const { return !twist || twist->stopped(); }
+    void resetTwist() { if (twist) *twist = Axis(TCODE_MID); }
     uint16_t channelRead(const char* name, Axis* channel) 
     {
         if(!channel)
@@ -334,13 +342,13 @@ private:
     //int xLast;
     int strokeVel;
 
-    void executeTwist() 
+    void executeTwist(int command)
     {
         if(m_twistServoPin < 0) 
         {
             return;
         }
-        xRot = channelRead(TCODE_CHANNEL_TWIST, twist);
+        xRot = command < 0 ? readTwist() : command;
         if(xRot > -1) 
         {
             if (m_isTwistFeedBack && !m_settingsFactory->getContinuousTwist()) 
@@ -412,12 +420,17 @@ private:
                 else
                     twist = map(xRot, TCODE_MIN, TCODE_MAX,1000,-1000);
             }
-            #ifdef ESP_ARDUINO3
-            ledcWrite(m_twistServoPin, map(m_settingsFactory->getTwistServo_ZERO() + twist,0,m_twistServo_Int,0,m_servoPWMMaxDuty));
-            #else
-            ledcWrite(m_twistServoChannel, map(m_settingsFactory->getTwistServo_ZERO() + twist,0,m_twistServo_Int,0,m_servoPWMMaxDuty));
-            #endif
+            writeTwist(twist);
         }
+    }
+
+    void writeTwist(int offset) {
+        int duty = map(m_settingsFactory->getTwistServo_ZERO() + offset, 0, m_twistServo_Int, 0, m_servoPWMMaxDuty);
+        #ifdef ESP_ARDUINO3
+        ledcWrite(m_twistServoPin, duty);
+        #else
+        ledcWrite(m_twistServoChannel, duty);
+        #endif
     }
 
     void executeValve(Axis* stroke) {

@@ -38,11 +38,11 @@ The result is stored in the kinematics geometry (<code>/sr6Kinematics.json</code
     <b>Procedure</b>
     <ol>
         <li>Remove the sleeve. Make sure nothing can be pinched — the servos will move to raw pulses.</li>
-        <li>Press <b>Enable calibration</b>: all six servos go to their ZERO pulses and T-Code is ignored.</li>
+        <li>Stop incoming motion. Press <b>Enable calibration</b>: the six arms ramp to ZERO. Wait for the hardware to settle before measuring.</li>
         <li>For each servo, jog it with the buttons until the horn <i>pin</i> is exactly at a reference angle
             (use a square against the base plate), choose that reference in the dropdown and press <b>Set</b>.</li>
         <li>Alternatively measure the horn angle with a protractor while the servo is at ZERO and type it into "Horn @ZERO".</li>
-        <li>Press <b>Go to home pose</b> to check the solver's neutral position, then <b>Disable calibration</b>.</li>
+        <li>Press <b>Go to home pose</b> to check neutral. Verify advanced mode before disabling calibration; stock uses different pitch offsets. On exit the controller clears arm and twist targets and ramps to neutral.</li>
     </ol>
     <span class="hint">Angle convention (in the horn's swing plane): <b>0°</b> = parallel to the base plate pointing toward the orifice end,
     <b>90°</b> = straight away from the base plate (toward the receiver), <b>180°</b> = parallel to the base plate pointing away from the orifice end.
@@ -61,13 +61,13 @@ The result is stored in the kinematics geometry (<code>/sr6Kinematics.json</code
 
 <table id="legTable">
     <thead>
-        <tr><th>Servo</th><th>ZERO µs</th><th>Current µs</th><th>Jog</th><th>Horn angle now</th><th>Reference the pin is at</th><th></th><th>Horn @ZERO (°)</th><th>Home angle / µs</th></tr>
+        <tr><th>Servo</th><th>ZERO µs</th><th>Target µs</th><th>Jog</th><th>Target angle</th><th>Reference the pin is at</th><th></th><th>Horn @ZERO (°)</th><th>Home angle / µs</th></tr>
     </thead>
     <tbody></tbody>
 </table>
 
 <h3>Geometry JSON</h3>
-<p class="hint">Full geometry as used by the solver. Produce it with the desktop <b>SR6 Kinematics Editor</b> (tools/sr6-editor) and paste it here, or edit carefully. Saving reloads the solver immediately.</p>
+<p class="hint">Advanced mode and calibration use the range and ZERO pulses in this JSON, not stock settings. Verify them before saving. Save outside calibration. Twist centring requires a calibrated positional spindle without feedback or continuous rotation.</p>
 <textarea id="geomJson" class="json"></textarea><br>
 <button id="btnLoadGeom">Reload from device</button>
 <button id="btnSaveGeom" class="go">Save geometry to device</button>
@@ -79,20 +79,35 @@ The result is stored in the kinematics geometry (<code>/sr6Kinematics.json</code
 const names = ['LL','LR','UL','UR','PL','PR'];
 const refs = [[90,'90° – straight up from base plate (toward receiver)'],[0,'0° – flat, toward orifice end'],[180,'180° – flat, away from orifice end'],[-90,'-90° – straight down into base'],[45,'45°'],[135,'135°']];
 let state = null;
+let refreshTimer;
+window.addEventListener('unhandledrejection', e => setStatus('Request failed: ' + e.reason, 'err'));
 function log(m) { const l = document.getElementById('log'); l.value += new Date().toLocaleTimeString() + ' ' + m + '\n'; l.scrollTop = l.scrollHeight; }
 function setStatus(m, cls) { const s = document.getElementById('status'); s.textContent = m; s.className = cls || ''; }
 async function api(body) {
     const r = await fetch('/sr6Calibration', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
     log(JSON.stringify(body) + ' -> ' + (j.ok ? 'ok' : 'FAILED'));
-    if (!j.ok) setStatus('Command failed: ' + JSON.stringify(body), 'err');
     render(j);
+    if (!r.ok || !j.ok) {
+        setStatus('Rejected: ' + JSON.stringify(body) + '. Check mode, target, travel and geometry.', 'err');
+        return j;
+    }
+    setStatus('Accepted: ' + body.action, 'ok');
+    if (body.action === 'sethome' || body.action === 'sethornzero') await loadGeom();
     return j;
 }
 async function refresh() { const r = await fetch('/sr6Calibration'); render(await r.json()); }
 function render(s) {
     state = s;
-    document.getElementById('modeState').innerHTML = s.enabled ? '<span class="mode-on">CALIBRATION MODE ON – servos at raw pulses</span>' : 'Calibration mode off' + (s.advancedKinematics ? ' (advanced kinematics active)' : ' (stock kinematics active)');
+    clearTimeout(refreshTimer);
+    document.getElementById('modeState').textContent = !s.ready ? 'Invalid geometry: upload a valid file' :
+        (s.enabled ? (s.atTarget ? 'Calibration: target pulses sent, check actual position' : 'Calibration: ramping to target') : 'Calibration off') +
+        (s.advancedKinematics ? ' (advanced selected)' : ' (stock selected)');
+    document.getElementById('btnEnable').disabled = s.enabled || !s.ready;
+    document.getElementById('btnDisable').disabled = !s.enabled;
+    document.getElementById('btnZero').disabled = document.getElementById('btnHome').disabled = !s.enabled;
+    document.getElementById('btnSaveGeom').disabled = s.enabled;
+    if (s.enabled && !s.atTarget) refreshTimer = setTimeout(refresh, 350);
     const tb = document.querySelector('#legTable tbody'); tb.innerHTML = '';
     s.legs.forEach((l, i) => {
         const tr = document.createElement('tr');
@@ -107,19 +122,22 @@ function render(s) {
         tb.appendChild(tr);
     });
     tb.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => api({ action: 'jog', leg: +b.dataset.i, value: +b.dataset.d }));
-    tb.querySelectorAll('input.us').forEach(inp => inp.onchange = () => api({ action: 'servo', leg: +inp.dataset.i, value: +inp.value }));
-    tb.querySelectorAll('input.hz').forEach(inp => inp.onchange = () => api({ action: 'sethornzero', leg: +inp.dataset.i, value: +inp.value }).then(() => setStatus('Horn @ZERO saved for ' + names[inp.dataset.i], 'ok')));
+    tb.querySelectorAll('button,input,select').forEach(el => el.disabled = !s.enabled || !s.atTarget);
+    tb.querySelectorAll('input.us,input.hz').forEach(inp => inp.onchange = () => {
+        if (!Number.isFinite(inp.valueAsNumber)) return setStatus('Enter a number', 'err');
+        api({ action: inp.classList.contains('us') ? 'servo' : 'sethornzero', leg: +inp.dataset.i, value: inp.valueAsNumber });
+    });
     tb.querySelectorAll('button.sethome').forEach(b => b.onclick = () => {
         const i = +b.dataset.i; const ref = +tb.querySelector(`select.ref[data-i="${i}"]`).value;
         api({ action: 'sethome', leg: i, value: ref }).then(j => { if (j.ok) setStatus(`${names[i]}: horn @ZERO = ${j.legs[i].hornZeroAngleDeg.toFixed(2)}° saved`, 'ok'); });
     });
 }
-document.getElementById('btnEnable').onclick = () => api({ action: 'enable' }).then(() => setStatus('Calibration enabled – servos at ZERO', 'warn'));
-document.getElementById('btnDisable').onclick = () => api({ action: 'disable' }).then(() => setStatus('Calibration disabled – T-Code control restored', 'ok'));
+document.getElementById('btnEnable').onclick = () => api({ action: 'enable' });
+document.getElementById('btnDisable').onclick = () => api({ action: 'disable' });
 document.getElementById('btnZero').onclick = () => api({ action: 'zero' });
-document.getElementById('btnHome').onclick = () => api({ action: 'home' }).then(() => setStatus('Servos at the solver home pose (T-Code neutral)', 'ok'));
+document.getElementById('btnHome').onclick = () => api({ action: 'home' });
 document.getElementById('btnRefresh').onclick = refresh;
-async function loadGeom() { const r = await fetch('/sr6Kinematics'); document.getElementById('geomJson').value = JSON.stringify(await r.json(), null, 1); log('geometry loaded'); }
+async function loadGeom() { const r = await fetch('/sr6Kinematics'); if (!r.ok) return setStatus('Geometry unavailable. Upload valid editor JSON.', 'err'); document.getElementById('geomJson').value = JSON.stringify(await r.json(), null, 1); log('geometry loaded'); }
 document.getElementById('btnLoadGeom').onclick = loadGeom;
 document.getElementById('btnSaveGeom').onclick = async () => {
     let g; try { g = JSON.parse(document.getElementById('geomJson').value); } catch (e) { return setStatus('Invalid JSON: ' + e.message, 'err'); }

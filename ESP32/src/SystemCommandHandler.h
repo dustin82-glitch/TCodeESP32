@@ -485,7 +485,10 @@ private:
     const CommandValue<const char*> SR6_CAL{{"SR6 calibration", "#sr6-cal", "SR6 servo calibration: #sr6-cal:enable|disable|zero|home|status or #sr6-cal:servo|jog|sethome|sethornzero:<leg 0-5|LL..PR>:<value>", SaveRequired::NO, RestartRequired::NO, SettingType::String}, [this](const char* value) -> bool {
 		// value = "<action>[:<leg>:<number>]"
 		char buf[MAX_COMMAND];
-		strlcpy(buf, value, sizeof(buf));
+		if (strlcpy(buf, value, sizeof(buf)) >= sizeof(buf)) {
+			LogHandler::error("sr6-cal", "Command too long");
+			return false;
+		}
 		char* action = buf;
 		char* leg = strchr(buf, ':');
 		char* number = 0;
