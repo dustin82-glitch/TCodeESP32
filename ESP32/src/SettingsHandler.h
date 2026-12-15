@@ -706,6 +706,8 @@ public:
             sr6ReadVec(receiver["axes"]["y"], k.recvY);
             sr6ReadVec(receiver["axes"]["z"], k.recvZ);
             sr6ReadVec(receiver["tcpOffset"], k.tcpOffset);
+            k.tcpTiltDeg = { 0, 0, 0 };
+            sr6ReadVec(receiver["tcpTiltDeg"], k.tcpTiltDeg);
             JsonObject tcode = json["tcode"];
             k.strokeHalfMm = tcode["strokeHalfMm"] | k.strokeHalfMm;
             k.surgeHalfMm = tcode["surgeHalfMm"] | k.surgeHalfMm;
@@ -757,6 +759,7 @@ public:
             sr6WriteVec(axes["y"].to<JsonArray>(), k.recvY);
             sr6WriteVec(axes["z"].to<JsonArray>(), k.recvZ);
             sr6WriteVec(receiver["tcpOffset"].to<JsonArray>(), k.tcpOffset);
+            sr6WriteVec(receiver["tcpTiltDeg"].to<JsonArray>(), k.tcpTiltDeg);
             JsonObject tcode = doc["tcode"].to<JsonObject>();
             tcode["strokeHalfMm"] = k.strokeHalfMm;
             tcode["surgeHalfMm"] = k.surgeHalfMm;

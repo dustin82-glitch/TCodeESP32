@@ -49,6 +49,11 @@ namespace SR6Math {
             M.m[0][1] * a.x + M.m[1][1] * a.y + M.m[2][1] * a.z,
             M.m[0][2] * a.x + M.m[1][2] * a.y + M.m[2][2] * a.z };
     }
+    static inline Mat3 transpose(const Mat3& A) {
+        Mat3 T;
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) T.m[i][j] = A.m[j][i];
+        return T;
+    }
     static inline Mat3 mul(const Mat3& A, const Mat3& B) {
         Mat3 R;
         for (int i = 0; i < 3; i++)
@@ -108,6 +113,7 @@ struct SR6KinematicsSettings
     SR6Vec3 homePosition;       // main pivot at T-Code neutral
     SR6Vec3 recvX, recvY, recvZ;// receiver STL axes expressed in the base frame
     SR6Vec3 tcpOffset;          // orifice in receiver frame
+    SR6Vec3 tcpTiltDeg;         // tool-frame tilt about receiver X,Y,Z (deg, Euler XYZ: R = Rx*Ry*Rz)
     // T-Code scaling (half ranges) and rotation centre
     float strokeHalfMm, surgeHalfMm, swayHalfMm, rollHalfDeg, pitchHalfDeg;
     bool rotateAboutPivot;      // false = rotate about the TCP (orifice)
@@ -130,6 +136,7 @@ struct SR6KinematicsSettings
         recvY = { 0, 0, -1 };
         recvZ = { 0, -1, 0 };
         tcpOffset = { 0, 0, 60.13f };
+        tcpTiltDeg = { 0, 0, 0 };
         strokeHalfMm = 60.0f; surgeHalfMm = 30.0f; swayHalfMm = 30.0f;
         rollHalfDeg = 26.6f; pitchHalfDeg = 25.0f;
         rotateAboutPivot = false;
@@ -198,12 +205,26 @@ struct SR6KinematicsSettings
         }
     }
 
+    // Tool-frame tilt in the receiver frame.
+    SR6Math::Mat3 tcpTiltRotation() const {
+        using namespace SR6Math;
+        return mul(axisAngle({ 1, 0, 0 }, tcpTiltDeg.x * DEG_TO_RAD_F),
+            mul(axisAngle({ 0, 1, 0 }, tcpTiltDeg.y * DEG_TO_RAD_F), axisAngle({ 0, 0, 1 }, tcpTiltDeg.z * DEG_TO_RAD_F)));
+    }
+    // Base-frame rotation taking the untilted command directions to the tilted tool frame: R0 * Rtilt * R0^T.
+    SR6Math::Mat3 toolFrameRotation() const {
+        using namespace SR6Math;
+        Mat3 R0 = homeRotation();
+        return mul(R0, mul(tcpTiltRotation(), transpose(R0)));
+    }
+
     SR6Pose poseFromCommand(const SR6Command& cmd) const {
         using namespace SR6Math;
         Mat3 R0 = homeRotation();
-        SR6Vec3 sDir = unit(strokeDir), suDir = unit(surgeDir), swDir = unit(swayDir);
-        Mat3 Rp = axisAngle(unit(pitchAxis), cmd.pitchDeg * DEG_TO_RAD_F);
-        Mat3 Rr = axisAngle(unit(rollAxis), cmd.rollDeg * DEG_TO_RAD_F);
+        Mat3 Rt = toolFrameRotation();
+        SR6Vec3 sDir = mul(Rt, unit(strokeDir)), suDir = mul(Rt, unit(surgeDir)), swDir = mul(Rt, unit(swayDir));
+        Mat3 Rp = axisAngle(mul(Rt, unit(pitchAxis)), cmd.pitchDeg * DEG_TO_RAD_F);
+        Mat3 Rr = axisAngle(mul(Rt, unit(rollAxis)), cmd.rollDeg * DEG_TO_RAD_F);
         Mat3 Ry = axisAngle(sDir, cmd.yawDeg * DEG_TO_RAD_F);
         Mat3 R = mul(mul(Ry, mul(Rr, Rp)), R0);
         SR6Vec3 t = add(homePosition, add(scale(sDir, cmd.stroke), add(scale(suDir, cmd.surge), scale(swDir, cmd.sway))));
