@@ -763,11 +763,8 @@ public:
                 sr6WriteVec(leg["axis"].to<JsonArray>(), l.axis);
                 leg["hornRadius"] = l.hornRadius;
                 leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
-                if (l.hasWindow) {
-                    JsonArray window = leg["hornWindowDeg"].to<JsonArray>();
-                    window.add(l.hornMinDeg);
-                    window.add(l.hornMaxDeg);
-                }
+                if (l.hasPulseWindow) doc["version"] = 2;
+                SR6Json::writeWindows(leg, l);
                 leg["linkLength"] = l.linkLength;
                 sr6WriteVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
                 leg["pulseSign"] = (int)l.pulseSign;

@@ -35,11 +35,7 @@ public:
             l["hornZeroAngleDeg"] = leg.hornZeroAngleDeg;
             float theta = (us - k.zeroUs[i]) * (float)leg.pulseSign / k.usPerRad();
             l["hornAngleNowDeg"] = k.pinAngleDeg(i, theta);
-            if (leg.hasWindow) {
-                JsonArray window = l["hornWindowDeg"].to<JsonArray>();
-                window.add(leg.hornMinDeg);
-                window.add(leg.hornMaxDeg);
-            }
+            SR6Json::writeWindows(l, leg);
             l["homeThetaDeg"] = leg.homeTheta * SR6Math::RAD_TO_DEG_F;
             l["homeUs"] = k.zeroUs[i] + k.pulseOffsetUs(i, leg.homeTheta, k.usPerRad());
             l["homeReachable"] = SettingsHandler::sr6Ready && leg.homeReachable && k.pulseAllowed(i, leg.homeTheta);

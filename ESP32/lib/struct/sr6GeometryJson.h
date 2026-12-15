@@ -23,12 +23,25 @@ namespace SR6Json {
         return true;
     }
 
+    inline void writeWindows(JsonObject out, const SR6Leg& leg) {
+        if (leg.hasWindow) {
+            JsonArray window = out["hornWindowDeg"].to<JsonArray>();
+            window.add(leg.hornMinDeg);
+            window.add(leg.hornMaxDeg);
+        }
+        if (leg.hasPulseWindow) {
+            JsonArray pulses = out["pulseWindowUs"].to<JsonArray>();
+            pulses.add(leg.pulseMinUs);
+            pulses.add(leg.pulseMaxUs);
+        }
+    }
+
     // Decode only into a private candidate. Old files inherit device pulse settings.
     inline bool decode(JsonObjectConst json, SR6KinematicsSettings& k) {
         using namespace SR6Math;
         auto frame = json["frame"], receiver = json["receiver"], axes = receiver["axes"];
         auto t = json["tcode"], legs = json["legs"], servo = json["servo"];
-        if (json["version"] != 1 || json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
+        if ((json["version"] != 1 && json["version"] != 2) || json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
             !vector(frame["strokeDir"], k.strokeDir, true) || !vector(frame["upDir"], k.upDir, true) ||
             !vector(frame["surgeDir"], k.surgeDir, true) || !vector(frame["swayDir"], k.swayDir, true) ||
             !vector(frame["pitchAxis"], k.pitchAxis, true) || !vector(frame["rollAxis"], k.rollAxis, true) ||
@@ -76,6 +89,15 @@ namespace SR6Json {
             if (l.hasWindow && (!window.is<JsonArrayConst>() || window.size() != 2 ||
                 !number(window[0], l.hornMinDeg) || !number(window[1], l.hornMaxDeg) ||
                 l.hornMinDeg >= l.hornMaxDeg || l.hornMaxDeg - l.hornMinDeg > 360)) return false;
+            auto pulses = leg["pulseWindowUs"];
+            l.hasPulseWindow = !pulses.isUnbound();
+            if (l.hasPulseWindow) {
+                if (!pulses.is<JsonArrayConst>() || pulses.size() != 2 ||
+                    !pulses[0].is<int>() || !pulses[1].is<int>()) return false;
+                l.pulseMinUs = pulses[0].as<int>();
+                l.pulseMaxUs = pulses[1].as<int>();
+                if (l.pulseMinUs < k.MIN_US || l.pulseMaxUs > k.MAX_US || l.pulseMinUs >= l.pulseMaxUs) return false;
+            }
         }
         k.finalize();
         return k.validHome();

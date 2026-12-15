@@ -60,6 +60,12 @@ each arm separately and leave clearance before contact. Omitted means **no
 body window**; existing geometry is not assigned guessed limits. Verify them
 after any change to range, ZERO pulses, horn installation or pulse polarity.
 
+Each leg can also specify `pulseWindowUs: [min, max]` for **absolute** output pulses.
+Use increasing whole numbers from 500 to 2500 µs, including ZERO, home and the
+current output. Both endpoints are allowed. If both windows are set, both must
+pass. Geometry with pulse limits is saved as version 2 to prevent older firmware
+from silently ignoring them. Geometry without pulse limits remains version 1.
+
 In SR6 v0.4, advanced IK checks both the ideal angle and the rounded pulse.
 If any leg fails, all six hold; arms are never independently clipped to fit.
 The windows also guard calibration and stock output pulses using the geometry's

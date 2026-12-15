@@ -111,7 +111,9 @@ function render(s) {
     const tb = document.querySelector('#legTable tbody'); tb.innerHTML = '';
     s.legs.forEach((l, i) => {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td><b>${l.name}</b></td><td>${l.zeroUs}</td><td><input type="number" value="${l.us}" step="1" min="500" max="2500" data-i="${i}" class="us"></td>
+        const [minUs, maxUs] = l.pulseWindowUs || [500, 2500];
+        tr.innerHTML = `<td><b>${l.name}</b></td><td>${l.zeroUs}</td><td><input type="number" value="${l.us}" step="1" min="${minUs}" max="${maxUs}" data-i="${i}" class="us">
+            ${l.pulseWindowUs ? `<br><small>${minUs} to ${maxUs} µs</small>` : ''}</td>
             <td><button data-i="${i}" data-d="-50">−50</button><button data-i="${i}" data-d="-10">−10</button><button data-i="${i}" data-d="-1">−1</button>
                 <button data-i="${i}" data-d="1">+1</button><button data-i="${i}" data-d="10">+10</button><button data-i="${i}" data-d="50">+50</button></td>
             <td>${l.hornAngleNowDeg.toFixed(1)}°<br><small>${l.hornWindowDeg ? l.hornWindowDeg.join(' to ') + '°' : 'No body window'}</small></td>
