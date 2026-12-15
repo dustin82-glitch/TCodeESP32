@@ -19,6 +19,7 @@ namespace SR6Json {
 
     inline bool validServo(const SR6KinematicsSettings& k) {
         if (k.maxServoRangeDeg <= 0 || k.maxServoRangeDeg > 360) return false;
+        if (!(k.deadCentreMarginDeg >= 0 && k.deadCentreMarginDeg <= k.MAX_DEAD_CENTRE_MARGIN_DEG)) return false;
         for (int zero : k.zeroUs) if (zero < k.MIN_US || zero > k.MAX_US) return false;
         return true;
     }
@@ -71,6 +72,9 @@ namespace SR6Json {
                 if (!servo["zeroUs"][i].is<int>()) return false;
                 k.zeroUs[i] = servo["zeroUs"][i].as<int>();
             }
+            auto margin = servo["deadCentreMarginDeg"];
+            k.deadCentreMarginDeg = k.DEFAULT_DEAD_CENTRE_MARGIN_DEG;
+            if (!margin.isUnbound() && !number(margin, k.deadCentreMarginDeg)) return false;
         }
         if (!validServo(k)) return false;
         for (int i = 0; i < 6; ++i) {

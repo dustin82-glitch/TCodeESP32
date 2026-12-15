@@ -726,10 +726,11 @@ public:
                 return false;
             }
             JsonDocument doc;
-            doc["version"] = 1;
+            doc["version"] = k.deadCentreMarginDeg > 0 ? 2 : 1;
             doc["units"] = "mm";
             doc["servo"]["maxServoRangeDeg"] = k.maxServoRangeDeg;
             for (int zero : k.zeroUs) doc["servo"]["zeroUs"].add(zero);
+            doc["servo"]["deadCentreMarginDeg"] = k.deadCentreMarginDeg;
             JsonObject frame = doc["frame"].to<JsonObject>();
             sr6WriteVec(frame["strokeDir"].to<JsonArray>(), k.strokeDir);
             sr6WriteVec(frame["upDir"].to<JsonArray>(), k.upDir);

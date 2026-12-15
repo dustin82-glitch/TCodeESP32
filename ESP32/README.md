@@ -64,7 +64,15 @@ Each leg can also specify `pulseWindowUs: [min, max]` for **absolute** output pu
 Use increasing whole numbers from 500 to 2500 µs, including ZERO, home and the
 current output. Both endpoints are allowed. If both windows are set, both must
 pass. Geometry with pulse limits is saved as version 2 to prevent older firmware
-from silently ignoring them. Geometry without pulse limits remains version 1.
+from silently ignoring them.
+
+`servo.deadCentreMarginDeg` (default 10, 0 = off, at most 45) keeps every horn at
+least that many degrees from dead centre, where it lines up with the line from its
+shaft to the receiver joint (`|c/m|` must not exceed `cos(margin)` in `solveLeg`).
+Near dead centre an arm can lock or flip, and its horn turns quickly for small receiver
+moves. Home must also clear the margin. A file without the key gets the default.
+A margin above 0 is also saved as version 2. Geometry with neither pulse limits nor
+a margin remains version 1.
 
 In SR6 v0.4, advanced IK checks both the ideal angle and the rounded pulse.
 If any leg fails, all six hold; arms are never independently clipped to fit.

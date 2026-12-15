@@ -112,8 +112,11 @@ struct SR6Solution {
 struct SR6KinematicsSettings
 {
     static constexpr int MIN_US = 500, MAX_US = 2500;
+    static constexpr float DEFAULT_DEAD_CENTRE_MARGIN_DEG = 10.0f, MAX_DEAD_CENTRE_MARGIN_DEG = 45.0f;
     int maxServoRangeDeg = 270;
     int zeroUs[SR6_LEG_COUNT] = {1500, 1500, 1500, 1500, 1500, 1500};
+    // Horn rotation kept between every arm and the point where it lines up with its link.
+    float deadCentreMarginDeg = DEFAULT_DEAD_CENTRE_MARGIN_DEG;
     int usPerRad() const { return 114592 / maxServoRangeDeg; }
     // Axis conventions (base frame unit vectors)
     SR6Vec3 strokeDir, upDir, surgeDir, swayDir, pitchAxis, rollAxis;
@@ -282,6 +285,8 @@ struct SR6KinematicsSettings
         float ratio = c / m;
         if (ratio > 1.0f) { ratio = 1.0f; ok = false; }
         if (ratio < -1.0f) { ratio = -1.0f; ok = false; }
+        // |ratio| -> 1 is dead centre: the horn lines up with the shaft-to-joint line and can lock or flip.
+        if (fabsf(ratio) > cosf(deadCentreMarginDeg * DEG_TO_RAD_F)) ok = false;
         float delta = acosf(ratio);
         float branch = (i < 2 ? 1.0f : -1.0f) * hornAngleSign(i);
         return thetaRef + wrapPi(phi + branch * delta - thetaRef);
