@@ -49,8 +49,23 @@ markers, pose preview and stock comparison are all driven by the same solver,
 Advanced IK and calibration take `servo.maxServoRangeDeg` and six `servo.zeroUs`
 values from this geometry, not the stock settings. Legacy on-device files inherit
 the stock settings once. Upload a complete geometry outside calibration. Missing
-geometry at advanced startup or invalid saved data inhibits advanced output until
+geometry at advanced startup or invalid saved data inhibits both v0.4 SR6 solvers until
 a valid upload. Stop streams and check settings before changing geometry or mode.
+
+Each leg may include `hornWindowDeg: [min, max]` in **physical pin degrees**,
+not servo shaft degrees relative to ZERO. Use one increasing interval up to 360°
+wide, spanning ZERO, home and the currently commanded position. For example,
+an interval crossing 180° continues above 180°, not back through −180°. Measure
+each arm separately and leave clearance before contact. Omitted means **no
+body window**; existing geometry is not assigned guessed limits. Verify them
+after any change to range, ZERO pulses, horn installation or pulse polarity.
+
+In SR6 v0.4, advanced IK checks both the ideal angle and the rounded pulse.
+If any leg fails, all six hold; arms are never independently clipped to fit.
+The windows also guard calibration and stock output pulses using the geometry's
+calibrated pulse-to-angle mapping. Calibration status reports configured pairs.
+These are commanded positions, not sensor measurements. They do not prove
+link, receiver or inter-arm clearance, nor increase geometric reach.
 
 Optional `tcode.compensateTwist` (default false) requires a positional R0 servo
 without continuous rotation or feedback. `tcode.twistHalfDeg` is the signed

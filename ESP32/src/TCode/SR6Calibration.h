@@ -34,7 +34,12 @@ public:
             l["zeroUs"] = k.zeroUs[i];
             l["hornZeroAngleDeg"] = leg.hornZeroAngleDeg;
             float theta = (us - k.zeroUs[i]) * (float)leg.pulseSign / k.usPerRad();
-            l["hornAngleNowDeg"] = leg.hornZeroAngleDeg + k.hornAngleSign(i) * theta * SR6Math::RAD_TO_DEG_F;
+            l["hornAngleNowDeg"] = k.pinAngleDeg(i, theta);
+            if (leg.hasWindow) {
+                JsonArray window = l["hornWindowDeg"].to<JsonArray>();
+                window.add(leg.hornMinDeg);
+                window.add(leg.hornMaxDeg);
+            }
             l["homeThetaDeg"] = leg.homeTheta * SR6Math::RAD_TO_DEG_F;
             l["homeUs"] = k.zeroUs[i] + k.pulseOffsetUs(i, leg.homeTheta, k.usPerRad());
             l["homeReachable"] = SettingsHandler::sr6Ready && leg.homeReachable && k.pulseAllowed(i, leg.homeTheta);
@@ -89,8 +94,8 @@ public:
             return reject("Invalid numeric value");
         if (!strcmp(action, "servo") || !strcmp(action, "jog")) {
             double us = !strcmp(action, "jog") ? pulses[i] + value : value;
-            if (floor(us) != us || us < k.MIN_US || us > k.MAX_US || fabs(us - k.zeroUs[i]) > 1000)
-                return reject("Pulse outside travel");
+            if (floor(us) != us || !k.rawPulseAllowed(i, (int)us))
+                return reject("Pulse outside travel or arm window");
             pulses[i] = (int)us;
             atTarget = false;
             return true;
@@ -102,6 +107,7 @@ public:
         else if (strcmp(action, "sethornzero")) return reject("Unknown action");
         candidate.legs[i].hornZeroAngleDeg = value;
         candidate.finalize();
+        if (!candidate.windowsAllow(pulses)) return reject("Reference outside arm window");
         return SettingsHandler::commitSR6(candidate);
     }
 };

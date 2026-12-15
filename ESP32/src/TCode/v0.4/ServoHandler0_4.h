@@ -336,7 +336,7 @@ private:
     int executeSR6(int strokeTcode, int rollTcode, int pitchTcode)
     {
         std::unique_lock<std::mutex> lock(SettingsHandler::sr6Mutex, std::try_to_lock);
-        if (!lock.owns_lock()) return -2;
+        if (!lock.owns_lock() || !SettingsHandler::sr6Ready) return -2;
         bool advanced = m_settingsFactory->getSr6AdvancedKinematics();
         bool calibration = SettingsHandler::sr6CalibrationMode;
         const auto& k = SettingsHandler::sr6Kinematics;
@@ -356,7 +356,7 @@ private:
                 if (SettingsHandler::sr6AtTarget) return -2;
             } else if (stroke->stopped() && surge->stopped() && sway->stopped() &&
                        roll->stopped() && pitch->stopped() && (!coupled || twistStopped())) {
-                if (!coupled && !twistStopped() && (!advanced || SettingsHandler::sr6Ready)) {
+                if (!coupled && !twistStopped()) {
                     int twist = readTwist();
                     m_sr6Output.us[6] = twist / 5;
                     return twist;
@@ -386,7 +386,6 @@ private:
         if (calibration) {
             for (int i = 0; i < SR6_LEG_COUNT; i++) us[i] = SettingsHandler::sr6CalibrationUs[i];
         } else if (advanced) {
-            if (!SettingsHandler::sr6Ready) return -2;
             if (coupled && !positionalTwist()) {
                 warnSR6("Twist compensation requires a positional twist servo without feedback");
                 return -2;
@@ -395,17 +394,22 @@ private:
                 k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
                     m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch(), r0);
             if (!k.solvePulses(cmd, us)) {
-                warnSR6("Pose outside reach or travel; holding last output");
+                warnSR6("Pose outside reach, travel or arm window; holding all six arms");
                 return coupled || holdTwist ? -2 : r0;
             }
         } else {
             if (m_sr6Transition) strokeTcode = rollTcode = pitchTcode = surgeTCode = swayTCode = TCODE_MID;
             executeSR6Stock(strokeTcode, rollTcode, pitchTcode, us);
         }
+        if (!k.windowsAllow(us)) {
+            warnSR6("Target outside configured arm window; holding all six arms");
+            return -2;
+        }
         bool transition = m_sr6Transition;
         if (!advanced && !calibration && !transition) m_sr6Output.initialized = false;
         bool reached = m_sr6Output.advance(us, millis(), calibration || transition);
         writeSR6Servos(m_sr6Output.us);
+        memcpy(SettingsHandler::sr6LastUs, m_sr6Output.us, sizeof(SettingsHandler::sr6LastUs));
         if (calibration) SettingsHandler::sr6AtTarget = reached;
         else if (reached) m_sr6Transition = false;
         if (calibration || transition) return positionalTwist() ? m_sr6Output.us[6] * 5 : -2;

@@ -80,6 +80,8 @@ struct SR6Leg {
     SR6Vec3 axis;               // unit rotation axis (+theta = right-hand about this)
     float hornRadius;           // mm, axis to link pin
     float hornZeroAngleDeg;     // horn pin direction at the ZERO pulse (see hornDirFromAngle)
+    bool hasWindow = false;
+    float hornMinDeg = 0, hornMaxDeg = 0;
     float linkLength;           // mm, pin to pin (3D)
     SR6Vec3 platformJoint;      // link joint in the receiver frame (mm)
     int8_t pulseSign;           // +1: pulse increases with +theta
@@ -161,6 +163,7 @@ struct SR6KinematicsSettings
 
     void setLeg(int i, SR6Vec3 servo, SR6Vec3 axis, float r, float hornZeroDeg, float L, SR6Vec3 joint, int8_t sign) {
         legs[i].servo = servo; legs[i].axis = axis; legs[i].hornRadius = r; legs[i].hornZeroAngleDeg = hornZeroDeg;
+        legs[i].hasWindow = false;
         legs[i].linkLength = L; legs[i].platformJoint = joint; legs[i].pulseSign = sign;
         legs[i].homeTheta = 0; legs[i].homeReachable = true;
     }
@@ -293,16 +296,48 @@ struct SR6KinematicsSettings
 
     }
 
+    float pinAngleDeg(int i, float theta) const {
+        const auto& l = legs[i];
+        float zero = l.hornZeroAngleDeg;
+        if (l.hasWindow) {
+            // Unwrap ZERO once so e.g. -179 is 181 in a [150, 210] window.
+            // Never wrap a moving arm through a forbidden sector.
+            float mid = (l.hornMinDeg + l.hornMaxDeg) * 0.5f;
+            zero += 360.0f * floorf((mid - zero) / 360.0f + 0.5f);
+        }
+        return zero + hornAngleSign(i) * theta * SR6Math::RAD_TO_DEG_F;
+    }
+
+    bool withinWindow(int i, float theta) const {
+        const auto& l = legs[i];
+        if (!l.hasWindow) return true;
+        float angle = pinAngleDeg(i, theta);
+        return angle >= l.hornMinDeg && angle <= l.hornMaxDeg;
+    }
+
+    bool rawPulseAllowed(int i, int us) const {
+        if (maxServoRangeDeg < 1 || maxServoRangeDeg > 360 ||
+            us < MIN_US || us > MAX_US || abs(us - zeroUs[i]) > 1000) return false;
+        float theta = (us - zeroUs[i]) * (float)legs[i].pulseSign / usPerRad();
+        return fabsf(theta) <= maxServoRangeDeg * 0.5f * SR6Math::DEG_TO_RAD_F && withinWindow(i, theta);
+    }
+
+    bool windowsAllow(const int us[SR6_LEG_COUNT]) const {
+        for (int i = 0; i < SR6_LEG_COUNT; ++i)
+            if (legs[i].hasWindow && !rawPulseAllowed(i, us[i])) return false;
+        return true;
+    }
+
     bool pulseAllowed(int i, float theta) const {
         if (!isfinite(theta) || maxServoRangeDeg < 1 || maxServoRangeDeg > 360 ||
             fabsf(theta) > maxServoRangeDeg * 0.5f * SR6Math::DEG_TO_RAD_F) return false;
-        int offset = pulseOffsetUs(i, theta, usPerRad());
-        return abs(offset) <= 1000 && zeroUs[i] + offset >= MIN_US && zeroUs[i] + offset <= MAX_US;
+        // The nearest whole microsecond can be just outside the geometric boundary.
+        return withinWindow(i, theta) && rawPulseAllowed(i, zeroUs[i] + pulseOffsetUs(i, theta, usPerRad()));
     }
 
     bool validHome() const {
         for (int i = 0; i < SR6_LEG_COUNT; ++i)
-            if (!legs[i].homeReachable || !pulseAllowed(i, legs[i].homeTheta)) return false;
+            if (!legs[i].homeReachable || !withinWindow(i, 0) || !pulseAllowed(i, legs[i].homeTheta)) return false;
         return true;
     }
 

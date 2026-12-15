@@ -82,6 +82,7 @@ public:
     static inline std::atomic<bool> sr6Ready{false};
     static inline bool sr6ResetMotion = false;
     static inline bool sr6AtTarget = false;
+    static inline int sr6LastUs[SR6_LEG_COUNT] = {};
     
     // static bool staticIP;
     static char currentIP[IP_ADDRESS_LEN];
@@ -105,7 +106,7 @@ public:
         loadChannels(false);
         loadMotionProfiles(false);
         loadButtons(false);
-        if (!loadSR6Kinematics()) LogHandler::error(_TAG, "SR6 geometry unavailable; advanced output inhibited");
+        if (!loadSR6Kinematics()) LogHandler::error(_TAG, "SR6 geometry unavailable; v0.4 SR6 output inhibited");
 
         const char* lastRebootReason = machine_reset_cause();
         LogHandler::info(_TAG, "Last reset reason: %s", lastRebootReason);
@@ -717,7 +718,11 @@ public:
     // Caller holds sr6Mutex at runtime. Publish only after a complete file replacement.
     static bool commitSR6(const SR6KinematicsSettings& k) {
             if (!SR6Json::validServo(k) || !k.validHome()) {
-                LogHandler::error(_TAG, "SR6 home exceeds servo travel or link reach");
+                LogHandler::error(_TAG, "SR6 ZERO or home exceeds travel, link reach or arm window");
+                return false;
+            }
+            if (sr6LastUs[0] && !k.windowsAllow(sr6LastUs)) {
+                LogHandler::error(_TAG, "SR6: current output outside proposed arm window; return to home first");
                 return false;
             }
             JsonDocument doc;
@@ -758,6 +763,11 @@ public:
                 sr6WriteVec(leg["axis"].to<JsonArray>(), l.axis);
                 leg["hornRadius"] = l.hornRadius;
                 leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
+                if (l.hasWindow) {
+                    JsonArray window = leg["hornWindowDeg"].to<JsonArray>();
+                    window.add(l.hornMinDeg);
+                    window.add(l.hornMaxDeg);
+                }
                 leg["linkLength"] = l.linkLength;
                 sr6WriteVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
                 leg["pulseSign"] = (int)l.pulseSign;

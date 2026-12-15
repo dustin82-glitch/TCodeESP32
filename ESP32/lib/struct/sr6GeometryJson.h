@@ -71,6 +71,11 @@ namespace SR6Json {
                 !number(leg["hornZeroAngleDeg"], l.hornZeroAngleDeg) ||
                 (leg["pulseSign"] != 1 && leg["pulseSign"] != -1)) return false;
             l.pulseSign = leg["pulseSign"].as<int>();
+            auto window = leg["hornWindowDeg"];
+            l.hasWindow = !window.isUnbound();
+            if (l.hasWindow && (!window.is<JsonArrayConst>() || window.size() != 2 ||
+                !number(window[0], l.hornMinDeg) || !number(window[1], l.hornMaxDeg) ||
+                l.hornMinDeg >= l.hornMaxDeg || l.hornMaxDeg - l.hornMinDeg > 360)) return false;
         }
         k.finalize();
         return k.validHome();
