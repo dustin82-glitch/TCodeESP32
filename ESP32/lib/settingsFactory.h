@@ -111,6 +111,7 @@ public:
     bool getWebsocketLoggingEnabled() const  { return websocketLoggingEnabled; }
     bool getInverseStroke() const { return inverseStroke; }
     bool getInversePitch() const { return inversePitch; }
+    bool getSr6AdvancedKinematics() const { return sr6AdvancedKinematics; }
     bool getValveServo90Degrees() const { return valveServo90Degrees; }
     bool getAutoValve() const { return autoValve; }
     bool getInverseValve() const { return inverseValve; }
@@ -897,6 +898,10 @@ public:
             getValue(INVERSE_TWIST, inverseTwist);
             if(targeted) {initCommonMessages(name); return;}
         }
+        if(!name || !strcmp(name, SR6_ADVANCED_KINEMATICS)) {
+            getValue(SR6_ADVANCED_KINEMATICS, sr6AdvancedKinematics);
+            if(targeted) {initCommonMessages(name); return;}
+        }
         if(!name || !strcmp(name, VALVE_SERVO_90DEGREES)) {
             getValue(VALVE_SERVO_90DEGREES, valveServo90Degrees);
             if(targeted) {initCommonMessages(name); return;}
@@ -1365,6 +1370,7 @@ private:
             {INVERSE_STROKE, "Inverse stroke", "Inverse stroke", SettingType::Boolean, INVERSE_STROKE_DEFAULT, RestartRequired::NO, {SettingProfile::Servo}},
             {INVERSE_PITCH, "Inverse pitch", "Inverse pitch", SettingType::Boolean, INVERSE_PITCH_DEFAULT, RestartRequired::NO, {SettingProfile::Servo}},
             {INVERSE_TWIST, "Inverse twist", "Inverse twist", SettingType::Boolean, INVERSE_TWIST_DEFAULT, RestartRequired::NO, {SettingProfile::Servo}},
+            {SR6_ADVANCED_KINEMATICS, "SR6 advanced kinematics", "Use the experimental 6-DOF Stewart-platform solver instead of the stock SR6 kinematics", SettingType::Boolean, SR6_ADVANCED_KINEMATICS_DEFAULT, RestartRequired::NO, {SettingProfile::Servo}},
             {LUBE_AMOUNT, "Lube amount", "Amount of lube in PWM", SettingType::Number, LUBE_AMOUNT_DEFAULT, RestartRequired::YES, {SettingProfile::System}},
             {LUBE_ENABLED, "Lube enabled", "Enable lube", SettingType::Boolean, LUBE_ENABLED_DEFAULT, RestartRequired::YES, {SettingProfile::System}},
             {VIB_TIMEOUT_ENABLED, "Vib timeout Enabled", "If disabled the vibs must be manually stopped", SettingType::Boolean, VIB_TIMEOUT_ENABLED_DEFAULT, RestartRequired::NO, {SettingProfile::Vib}},
@@ -1511,6 +1517,7 @@ private:
     bool inverseStroke;
     bool inversePitch;
     bool inverseTwist;
+    bool sr6AdvancedKinematics;
     bool valveServo90Degrees;
     bool autoValve;
     bool inverseValve;

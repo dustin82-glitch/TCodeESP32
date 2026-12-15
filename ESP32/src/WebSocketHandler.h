@@ -85,8 +85,10 @@ public:
 
             char commandJson[commandLen + messageLen + COMMAND_PADDING];
             size_t len = compileCommand(commandJson, command, commandLen, message, messageLen);
-            if(!len)
+            if(!len) {
+                xSemaphoreGive(m_xMutex);
                 return;
+            }
             ws.textAll(commandJson, len);
             xSemaphoreGive(m_xMutex);
         }

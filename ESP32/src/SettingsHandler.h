@@ -38,6 +38,7 @@ SOFTWARE. */
 #include "struct/channel.h"
 #include "struct/motionChannel.h"
 #include "struct/buttonSet.h"
+#include "struct/sr6Kinematics.h"
 #include "enum.h"
 #include "constants.h"
 #include "channelMap.hpp"
@@ -70,6 +71,13 @@ public:
 
     static inline MotionProfile* motionProfiles;
     static inline ButtonSet* buttonSets;
+    static inline SR6KinematicsSettings sr6Kinematics;
+    // SR6 servo calibration mode: when enabled the servo handler writes sr6CalibrationUs
+    // directly to the six SR6 servos instead of the kinematic solution.
+    static inline bool sr6CalibrationMode = false;
+    static inline int sr6CalibrationUs[SR6_LEG_COUNT] = { 1500, 1500, 1500, 1500, 1500, 1500 };
+    // Incremented whenever the geometry is (re)loaded so the servo handler resets its state.
+    static inline uint32_t sr6KinematicsGeneration = 0;
     
     // static bool staticIP;
     static char currentIP[IP_ADDRESS_LEN];
@@ -93,6 +101,7 @@ public:
         loadChannels(false);
         loadMotionProfiles(false);
         loadButtons(false);
+        loadSR6Kinematics(false);
 
         const char* lastRebootReason = machine_reset_cause();
         LogHandler::info(_TAG, "Last reset reason: %s", lastRebootReason);
@@ -663,6 +672,115 @@ public:
         return true;
     }
 
+    static void sr6ReadVec(JsonVariantConst v, SR6Vec3& out) {
+        if(v.isNull() || !v.is<JsonArrayConst>() || v.size() != 3) return;
+        out.x = v[0].as<float>(); out.y = v[1].as<float>(); out.z = v[2].as<float>();
+    }
+    static void sr6WriteVec(JsonVariant v, const SR6Vec3& in) {
+        v.add(in.x); v.add(in.y); v.add(in.z);
+    }
+
+    // JSON schema is shared with tools/sr6-editor (sr6-ik.js exportGeometry()).
+    static bool loadSR6Kinematics(bool loadDefault, JsonObject json = JsonObject()) {
+        LogHandler::info(_TAG, "Loading SR6 kinematics settings");
+        return loadSettingsJson(SR6_KINEMATICS_SETTINGS_PATH, loadDefault, m_sr6KinematicsMutex, [](const JsonObject json, bool& mutableLoadDefault) -> bool {
+            JsonArray legs = json["legs"].as<JsonArray>();
+            if(legs.isNull() || legs.size() != SR6_LEG_COUNT || json["frame"].isNull()) {
+                LogHandler::info(_TAG, "No SR6 kinematics stored, loading default");
+                sr6Kinematics.setDefaults();
+                sr6KinematicsGeneration++;
+                mutableLoadDefault = true;
+                return true;
+            }
+            SR6KinematicsSettings& k = sr6Kinematics;
+            JsonObject frame = json["frame"];
+            sr6ReadVec(frame["strokeDir"], k.strokeDir);
+            sr6ReadVec(frame["upDir"], k.upDir);
+            sr6ReadVec(frame["surgeDir"], k.surgeDir);
+            sr6ReadVec(frame["swayDir"], k.swayDir);
+            sr6ReadVec(frame["pitchAxis"], k.pitchAxis);
+            sr6ReadVec(frame["rollAxis"], k.rollAxis);
+            JsonObject receiver = json["receiver"];
+            sr6ReadVec(receiver["homePosition"], k.homePosition);
+            sr6ReadVec(receiver["axes"]["x"], k.recvX);
+            sr6ReadVec(receiver["axes"]["y"], k.recvY);
+            sr6ReadVec(receiver["axes"]["z"], k.recvZ);
+            sr6ReadVec(receiver["tcpOffset"], k.tcpOffset);
+            JsonObject tcode = json["tcode"];
+            k.strokeHalfMm = tcode["strokeHalfMm"] | k.strokeHalfMm;
+            k.surgeHalfMm = tcode["surgeHalfMm"] | k.surgeHalfMm;
+            k.swayHalfMm = tcode["swayHalfMm"] | k.swayHalfMm;
+            k.rollHalfDeg = tcode["rollHalfDeg"] | k.rollHalfDeg;
+            k.pitchHalfDeg = tcode["pitchHalfDeg"] | k.pitchHalfDeg;
+            const char* rc = tcode["rotationCenter"] | "tcp";
+            k.rotateAboutPivot = strcmp(rc, "pivot") == 0;
+            for(int i = 0; i < SR6_LEG_COUNT; i++) {
+                JsonObject leg = legs[i];
+                SR6Leg& l = k.legs[i];
+                sr6ReadVec(leg["servo"], l.servo);
+                sr6ReadVec(leg["axis"], l.axis);
+                l.hornRadius = leg["hornRadius"] | l.hornRadius;
+                l.hornZeroAngleDeg = leg["hornZeroAngleDeg"] | l.hornZeroAngleDeg;
+                l.linkLength = leg["linkLength"] | l.linkLength;
+                sr6ReadVec(leg["platformJoint"], l.platformJoint);
+                int sign = leg["pulseSign"] | (int)l.pulseSign;
+                l.pulseSign = sign < 0 ? -1 : 1;
+            }
+            k.finalize();
+            sr6KinematicsGeneration++;
+            for(int i = 0; i < SR6_LEG_COUNT; i++) {
+                if(!k.legs[i].homeReachable)
+                    LogHandler::warning(_TAG, "SR6 kinematics: leg %d cannot reach the home pose with the stored geometry", i);
+            }
+            return true;
+        }, saveSR6Kinematics, json);
+    }
+
+    static bool saveSR6Kinematics(JsonObject json = JsonObject()) {
+        LogHandler::info(_TAG, "Save SR6 kinematics settings");
+        return saveSettingsJson(SR6_KINEMATICS_SETTINGS_PATH, m_sr6KinematicsMutex, 6144, [](JsonDocument& doc) -> bool {
+            const SR6KinematicsSettings& k = sr6Kinematics;
+            static const char* names[SR6_LEG_COUNT] = { "LL", "LR", "UL", "UR", "PL", "PR" };
+            doc["version"] = 1;
+            doc["units"] = "mm";
+            JsonObject frame = doc["frame"].to<JsonObject>();
+            sr6WriteVec(frame["strokeDir"].to<JsonArray>(), k.strokeDir);
+            sr6WriteVec(frame["upDir"].to<JsonArray>(), k.upDir);
+            sr6WriteVec(frame["surgeDir"].to<JsonArray>(), k.surgeDir);
+            sr6WriteVec(frame["swayDir"].to<JsonArray>(), k.swayDir);
+            sr6WriteVec(frame["pitchAxis"].to<JsonArray>(), k.pitchAxis);
+            sr6WriteVec(frame["rollAxis"].to<JsonArray>(), k.rollAxis);
+            JsonObject receiver = doc["receiver"].to<JsonObject>();
+            sr6WriteVec(receiver["homePosition"].to<JsonArray>(), k.homePosition);
+            JsonObject axes = receiver["axes"].to<JsonObject>();
+            sr6WriteVec(axes["x"].to<JsonArray>(), k.recvX);
+            sr6WriteVec(axes["y"].to<JsonArray>(), k.recvY);
+            sr6WriteVec(axes["z"].to<JsonArray>(), k.recvZ);
+            sr6WriteVec(receiver["tcpOffset"].to<JsonArray>(), k.tcpOffset);
+            JsonObject tcode = doc["tcode"].to<JsonObject>();
+            tcode["strokeHalfMm"] = k.strokeHalfMm;
+            tcode["surgeHalfMm"] = k.surgeHalfMm;
+            tcode["swayHalfMm"] = k.swayHalfMm;
+            tcode["rollHalfDeg"] = k.rollHalfDeg;
+            tcode["pitchHalfDeg"] = k.pitchHalfDeg;
+            tcode["rotationCenter"] = k.rotateAboutPivot ? "pivot" : "tcp";
+            JsonArray legs = doc["legs"].to<JsonArray>();
+            for(int i = 0; i < SR6_LEG_COUNT; i++) {
+                const SR6Leg& l = k.legs[i];
+                JsonObject leg = legs.add<JsonObject>();
+                leg["name"] = names[i];
+                sr6WriteVec(leg["servo"].to<JsonArray>(), l.servo);
+                sr6WriteVec(leg["axis"].to<JsonArray>(), l.axis);
+                leg["hornRadius"] = l.hornRadius;
+                leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
+                leg["linkLength"] = l.linkLength;
+                sr6WriteVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
+                leg["pulseSign"] = (int)l.pulseSign;
+                leg["homeTheta"] = l.homeTheta;
+            }
+            return true;
+        }, loadSR6Kinematics, json);
+    }
     static bool loadChannels(bool loadDefault, JsonObject json = JsonObject()) {
 
         MotorType motorType;
@@ -1224,6 +1342,7 @@ private:
     static SemaphoreHandle_t m_channelsMutex;
 	static SemaphoreHandle_t m_wifiMutex;
     static SemaphoreHandle_t m_buttonsMutex;
+    static SemaphoreHandle_t m_sr6KinematicsMutex;
 	static SemaphoreHandle_t m_settingsMutex;
     static inline SettingsChangeCallback message_callback = 0;
     // Use http://arduinojson.org/assistant to compute the capacity.
@@ -1659,6 +1778,7 @@ SemaphoreHandle_t SettingsHandler::m_motionMutex = xSemaphoreCreateMutex();
 SemaphoreHandle_t SettingsHandler::m_channelsMutex = xSemaphoreCreateMutex();
 SemaphoreHandle_t SettingsHandler::m_wifiMutex = xSemaphoreCreateMutex();
 SemaphoreHandle_t SettingsHandler::m_buttonsMutex = xSemaphoreCreateMutex();
+SemaphoreHandle_t SettingsHandler::m_sr6KinematicsMutex = xSemaphoreCreateMutex();
 SemaphoreHandle_t SettingsHandler::m_settingsMutex = xSemaphoreCreateMutex();
 bool SettingsHandler::initialized = false;
 int SettingsHandler::restartInSecs = -1;

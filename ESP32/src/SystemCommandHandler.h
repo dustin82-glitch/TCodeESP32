@@ -30,6 +30,7 @@ SOFTWARE. */
 #include "struct/command.hpp"
 #include "settingsFactory.h"
 #include "TCodeInterface.h"
+#include "TCode/SR6Calibration.h"
 
 class SystemCommandHandler : public TCodeInterface {
 public: 
@@ -481,6 +482,16 @@ private:
 		}
 		return true;
 	}};
+    const CommandValue<const char*> SR6_CAL{{"SR6 calibration", "#sr6-cal", "SR6 servo calibration: #sr6-cal:enable|disable|zero|home|status or #sr6-cal:servo|jog|sethome|sethornzero:<leg 0-5|LL..PR>:<value>", SaveRequired::NO, RestartRequired::NO, SettingType::String}, [this](const char* value) -> bool {
+		// value = "<action>[:<leg>:<number>]"
+		char buf[MAX_COMMAND];
+		strlcpy(buf, value, sizeof(buf));
+		char* action = buf;
+		char* leg = strchr(buf, ':');
+		char* number = 0;
+		if(leg) { *leg++ = 0; number = strchr(leg, ':'); if(number) *number++ = 0; }
+		return SR6Calibration::command(action, leg, number);
+	}};
     const CommandValue<const char*> SETTING{{"Setting", "#setting", "Modify a setting ex. #setting:<name>:<value>", SaveRequired::YES, RestartRequired::NO, SettingType::String}, [this](const char* value) -> bool {	
 		CommandValuePair valuePair;
 		if(!getCommandValue(value, valuePair)) 
@@ -587,8 +598,9 @@ private:
 		MOTION_HOME_SPEED
     };
 
-    CommandValue<const char*> commandCharValues[8] = {
+    CommandValue<const char*> commandCharValues[9] = {
         WIFI_SSID,
+        SR6_CAL,
         WIFI_PASS,
         ADD_LOG_INCLUDE,
         REMOVE_LOG_INCLUDE,

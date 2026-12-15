@@ -27,6 +27,23 @@ html {
   margin: 0px auto;
   text-align: center; */
 }
+.servo-comparison-scroll {
+  overflow-x: auto;
+}
+#servoComparison {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: monospace;
+}
+#servoComparison th, #servoComparison td {
+  padding: 6px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid #455575;
+}
+#servoComparisonStatus {
+  font-size: 0.85em;
+}
 body {
   background-color: #071235;
   color: white;

@@ -273,6 +273,12 @@ private:
     int m_pitchLeftServo_Int = -1;
     int m_pitchRightServo_Int = -1;
 
+    // Advanced kinematics state: previous horn angles for branch continuity
+    float m_sr6Theta[SR6_LEG_COUNT] = { 0 };
+    bool m_sr6ThetaValid = false;
+    uint32_t m_sr6Generation = 0;
+    unsigned long m_sr6LastUnreachableLog = 0;
+
     // Position variables
     int strokeTCode = 5000,
         surgeTCode = 5000,
@@ -320,28 +326,57 @@ private:
 #endif
 }
 
-    void executeSR6(int strokeTcode, int rollTcode, int pitchTcode) 
+    // SR6: three ways to drive the six servos.
+    //  - calibration mode: raw pulses from SettingsHandler::sr6CalibrationUs (#sr6-cal-* commands)
+    //  - advanced kinematics: full 3D six-leg solver (lib/struct/sr6Kinematics.h)
+    //  - stock kinematics: TempestMAx planar model (default)
+    void executeSR6(int strokeTcode, int rollTcode, int pitchTcode)
     {
         surgeTCode = channelRead(TCODE_CHANNEL_SURGE, surge);
         swayTCode = channelRead(TCODE_CHANNEL_SWAY, sway);
+        int us[SR6_LEG_COUNT];
+        if (SettingsHandler::sr6CalibrationMode) {
+            for (int i = 0; i < SR6_LEG_COUNT; i++) us[i] = SettingsHandler::sr6CalibrationUs[i];
+            m_sr6ThetaValid = false;
+        } else if (m_settingsFactory->getSr6AdvancedKinematics()) {
+            executeSR6Advanced(strokeTcode, rollTcode, pitchTcode, us);
+        } else {
+            executeSR6Stock(strokeTcode, rollTcode, pitchTcode, us);
+            m_sr6ThetaValid = false;
+        }
+        writeSR6Servos(us);
+    }
+
+    void sr6ServoZeros(int zeros[SR6_LEG_COUNT])
+    {
+        zeros[0] = m_settingsFactory->getLeftServo_ZERO();
+        zeros[1] = m_settingsFactory->getRightServo_ZERO();
+        zeros[2] = m_settingsFactory->getLeftUpperServo_ZERO();
+        zeros[3] = m_settingsFactory->getRightUpperServo_ZERO();
+        zeros[4] = m_settingsFactory->getPitchLeftServo_ZERO();
+        zeros[5] = m_settingsFactory->getPitchRightServo_ZERO();
+    }
+
+    void executeSR6Stock(int strokeTcode, int rollTcode, int pitchTcode, int us[SR6_LEG_COUNT])
+    {
         // SR6 Kinematics
         // Calculate arm angles
         int roll,pitch,fwd,thrust,side;
-        if(m_settingsFactory->getInverseStroke()) 
+        if(m_settingsFactory->getInverseStroke())
         {
             roll = map(rollTcode,TCODE_MIN,TCODE_MAX,3000,-3000);
             pitch = map(pitchTcode,TCODE_MIN,TCODE_MAX,2500,-2500);
             fwd = map(surgeTCode,TCODE_MIN,TCODE_MAX,3000,-3000);
             thrust = map(strokeTcode,TCODE_MIN,TCODE_MAX,6000,-6000);
-            side = map(swayTCode,TCODE_MIN,TCODE_MAX,3000,-3000);   
-        } 
-        else 
+            side = map(swayTCode,TCODE_MIN,TCODE_MAX,3000,-3000);
+        }
+        else
         {
             roll = map(rollTcode,TCODE_MIN,TCODE_MAX,-3000,3000);
             pitch = map(pitchTcode,TCODE_MIN,TCODE_MAX,-2500,2500);
             fwd = map(surgeTCode,TCODE_MIN,TCODE_MAX,-3000,3000);
             thrust = map(strokeTcode,TCODE_MIN,TCODE_MAX,-6000,6000);
-            side = map(swayTCode,TCODE_MIN,TCODE_MAX,-3000,3000); 
+            side = map(swayTCode,TCODE_MIN,TCODE_MAX,-3000,3000);
         }
 
         // Main arms
@@ -352,14 +387,59 @@ private:
         int pitchLeftValue = SetPitchServo(16248 - fwd, 4500 - thrust, side - 1.5*roll, -pitch);
         int pitchRightValue = SetPitchServo(16248 - fwd, 4500 - thrust, -side + 1.5*roll, -pitch);
 
-        int lowerLeftDuty = map(m_settingsFactory->getLeftServo_ZERO() - lowerLeftValue,0,m_leftServo_Int,0,m_servoPWMMaxDuty);
-        int lowerRightDuty = map(m_settingsFactory->getRightServo_ZERO() + lowerRightValue,0,m_rightServo_Int,0,m_servoPWMMaxDuty);
-        int upperLeftDuty = map(m_settingsFactory->getLeftUpperServo_ZERO() + upperLeftValue,0,m_leftUpperServo_Int,0,m_servoPWMMaxDuty);
-        int upperRightDuty = map(m_settingsFactory->getRightUpperServo_ZERO() - upperRightValue,0,m_rightUpperServo_Int,0,m_servoPWMMaxDuty);
-        uint16_t pitchLeftZero = m_settingsFactory->getPitchLeftServo_ZERO();
-        uint16_t pitchRightZero = m_settingsFactory->getPitchRightServo_ZERO();
-        int pitchLeftDuty = map(constrain(pitchLeftZero - pitchLeftValue, pitchLeftZero - 600, pitchLeftZero + 1000), 0, m_pitchLeftServo_Int, 0, m_servoPWMMaxDuty);
-        int pitchRightDuty = map(constrain(pitchRightZero + pitchRightValue, pitchRightZero - 1000, pitchRightZero + 600), 0, m_pitchRightServo_Int, 0, m_servoPWMMaxDuty);
+        int zeros[SR6_LEG_COUNT];
+        sr6ServoZeros(zeros);
+        us[0] = zeros[0] - lowerLeftValue;
+        us[1] = zeros[1] + lowerRightValue;
+        us[2] = zeros[2] + upperLeftValue;
+        us[3] = zeros[3] - upperRightValue;
+        us[4] = constrain(zeros[4] - pitchLeftValue, zeros[4] - 600, zeros[4] + 1000);
+        us[5] = constrain(zeros[5] + pitchRightValue, zeros[5] - 1000, zeros[5] + 600);
+    }
+
+    // Full six-leg inverse kinematics. Geometry comes from SettingsHandler::sr6Kinematics
+    // (/sr6Kinematics.json), edited with tools/sr6-editor and calibrated with the
+    // SR6 calibration page. T-Code is scaled by the configured half ranges and the pose
+    // is defined around the TCP (orifice) or the receiver pivot.
+    void executeSR6Advanced(int strokeTcode, int rollTcode, int pitchTcode, int us[SR6_LEG_COUNT])
+    {
+        const SR6KinematicsSettings& k = SettingsHandler::sr6Kinematics;
+        if (m_sr6Generation != SettingsHandler::sr6KinematicsGeneration) {
+            m_sr6Generation = SettingsHandler::sr6KinematicsGeneration;
+            m_sr6ThetaValid = false;
+        }
+        SR6Command cmd = k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
+            m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch());
+        SR6Solution sol;
+        k.solve(cmd, m_sr6ThetaValid ? m_sr6Theta : nullptr, sol);
+        int zeros[SR6_LEG_COUNT];
+        sr6ServoZeros(zeros);
+        for (int i = 0; i < SR6_LEG_COUNT; i++) {
+            m_sr6Theta[i] = sol.theta[i];
+            int offset = k.pulseOffsetUs(i, sol.theta[i], ms_per_rad);
+            us[i] = constrain(zeros[i] + offset, zeros[i] - 1000, zeros[i] + 1000);
+        }
+        m_sr6ThetaValid = true;
+        if (!sol.allOk) {
+            unsigned long now = millis();
+            if (now - m_sr6LastUnreachableLog > 1000) {
+                m_sr6LastUnreachableLog = now;
+                LogHandler::debug(_TAG, "SR6 IK: pose out of reach L0:%d L1:%d L2:%d R1:%d R2:%d (legs %c%c%c%c%c%c)",
+                    strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
+                    sol.ok[0] ? '.' : 'x', sol.ok[1] ? '.' : 'x', sol.ok[2] ? '.' : 'x',
+                    sol.ok[3] ? '.' : 'x', sol.ok[4] ? '.' : 'x', sol.ok[5] ? '.' : 'x');
+            }
+        }
+    }
+
+    void writeSR6Servos(const int us[SR6_LEG_COUNT])
+    {
+        int lowerLeftDuty = map(us[0], 0, m_leftServo_Int, 0, m_servoPWMMaxDuty);
+        int lowerRightDuty = map(us[1], 0, m_rightServo_Int, 0, m_servoPWMMaxDuty);
+        int upperLeftDuty = map(us[2], 0, m_leftUpperServo_Int, 0, m_servoPWMMaxDuty);
+        int upperRightDuty = map(us[3], 0, m_rightUpperServo_Int, 0, m_servoPWMMaxDuty);
+        int pitchLeftDuty = map(us[4], 0, m_pitchLeftServo_Int, 0, m_servoPWMMaxDuty);
+        int pitchRightDuty = map(us[5], 0, m_pitchRightServo_Int, 0, m_servoPWMMaxDuty);
         // Set Servos
 #if !ESP_PROG
         #ifdef ESP_ARDUINO3
@@ -379,10 +459,9 @@ private:
         #endif
 #endif
     }
-
     // Function to calculate the angle for the main arm servos
     // Inputs are target x,y coords of receiver pivot in 1/100 of a mm
-    int SetMainServo(float x, float y) 
+    int SetMainServo(float x, float y)
     {
         x /= 100; y /= 100;          // Convert to mm
         float gamma = atan2(x,y);    // Angle of line from servo pivot to receiver pivot
@@ -393,11 +472,10 @@ private:
         return out;
     }
 
-
     // Function to calculate the angle for the pitcher arm servos
     // Inputs are target x,y,z coords of receiver upper pivot in 1/100 of a mm
     // Also pitch in 1/100 of a degree
-    int SetPitchServo(float x, float y, float z, float pitch) 
+    int SetPitchServo(float x, float y, float z, float pitch)
     {
         pitch *= 0.0001745; // Convert to radians
         x += 5500*sin(0.2618 + pitch);
@@ -411,4 +489,5 @@ private:
         int out = ms_per_rad*(gamma + beta - 3.14159); // Servo signal output, from neutral
         return out;
     }
+
 };

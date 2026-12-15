@@ -731,6 +731,7 @@ function logError(message) {
 
 /// Must add new line
 function logRaw(message) {
+    message = message.split('\n').filter(line => !SR6Comparison.consume(line, 'device')).join('\n');
     if(loggingTextElement) {
         loggingTextElement.value += message;
         if(!debugAutoScrollDisabled)
@@ -1354,6 +1355,7 @@ function setUserSettings()
 	document.getElementById("inverseValve").checked = userSettings["inverseValve"];
 	document.getElementById("valveServo90Degrees").checked = userSettings["valveServo90Degrees"];
 	document.getElementById("inverseStroke").checked = userSettings["inverseStroke"];
+	document.getElementById("sr6AdvancedKinematics").checked = userSettings["sr6AdvancedKinematics"];
 	document.getElementById("inversePitch").checked = userSettings["inversePitch"];
 	document.getElementById("inverseTwist").checked = userSettings["inverseTwist"];
     
@@ -2253,6 +2255,10 @@ function setValveServo90Degrees() {
 }
 function setInverseStroke() {
     userSettings["inverseStroke"] = document.getElementById('inverseStroke').checked;
+	updateUserSettings();
+}
+function setSr6AdvancedKinematics() {
+    userSettings["sr6AdvancedKinematics"] = document.getElementById('sr6AdvancedKinematics').checked;
 	updateUserSettings();
 }
 function setInversePitch() {

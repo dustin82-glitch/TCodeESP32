@@ -48,6 +48,10 @@ class WebHandler : public HTTPBase {
                 port = 80;
 		    LogHandler::info(_TAG, "Starting web server on port: %i", port);
             server = new AsyncWebServer(port);
+            // Allow the desktop SR6 editor (file:// or another host) to use the JSON API.
+            DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
+            DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "Content-Type");
             ((WebSocketHandler*)webSocketHandler)->setup(server);
 
             LogHandler::debug(_TAG, "Finished webSocket");
@@ -124,6 +128,21 @@ class WebHandler : public HTTPBase {
                 // request->send(LittleFS, BUTTON_SETTINGS_PATH, "application/json");
                 sendChunked(request, BUTTON_SETTINGS_PATH);
             });  
+
+            server->on("/sr6Kinematics", HTTP_GET, [this](AsyncWebServerRequest *request) 
+            {
+                sendChunked(request, SR6_KINEMATICS_SETTINGS_PATH);
+            });
+
+            server->on("/sr6Calibration", HTTP_GET, [this](AsyncWebServerRequest *request) 
+            {
+                JsonDocument doc;
+                SR6Calibration::status(doc.to<JsonObject>());
+                String out;
+                serializeJson(doc, out);
+                AsyncWebServerResponse *response = request->beginResponse(200, "application/json", out);
+                request->send(response);
+            });
             
             // server->on("/log", HTTP_GET, [this](AsyncWebServerRequest *request) 
             // {
@@ -391,6 +410,42 @@ class WebHandler : public HTTPBase {
                 }
             });//, 10000U );//Bad request? increase the size.
 
+            AsyncCallbackJsonWebHandler* sr6CalibrationHandler = new AsyncCallbackJsonWebHandler("/sr6Calibration", [](AsyncWebServerRequest *request, JsonVariant &json)
+			{
+                // {"action":"enable|disable|zero|home|servo|jog|sethome|sethornzero","leg":"LL"|0-5,"value":number}
+                JsonObject jsonObj = json.as<JsonObject>();
+                const char* action = jsonObj["action"] | "";
+                char legBuf[8] = {0};
+                if (jsonObj["leg"].is<const char*>()) strlcpy(legBuf, jsonObj["leg"].as<const char*>(), sizeof(legBuf));
+                else if (!jsonObj["leg"].isNull()) snprintf(legBuf, sizeof(legBuf), "%d", jsonObj["leg"].as<int>());
+                char valueBuf[24] = {0};
+                if (!jsonObj["value"].isNull()) snprintf(valueBuf, sizeof(valueBuf), "%.4f", jsonObj["value"].as<float>());
+                bool ok = SR6Calibration::command(action, legBuf[0] ? legBuf : 0, valueBuf[0] ? valueBuf : 0);
+                JsonDocument doc;
+                SR6Calibration::status(doc.to<JsonObject>());
+                doc["ok"] = ok;
+                String out;
+                serializeJson(doc, out);
+                AsyncWebServerResponse *response = request->beginResponse(ok ? 200 : 400, "application/json", out);
+                request->send(response);
+            });
+
+            AsyncCallbackJsonWebHandler* sr6KinematicsUpdateHandler = new AsyncCallbackJsonWebHandler("/sr6Kinematics", [](AsyncWebServerRequest *request, JsonVariant &json)
+			{
+                Serial.println("API save SR6 kinematics settings...");
+                JsonObject jsonObj = json.as<JsonObject>();
+                if (SettingsHandler::saveSR6Kinematics(jsonObj)) 
+                {
+                    AsyncWebServerResponse *response = request->beginResponse(200, "application/json", "{\"msg\":\"done\"}");
+                    request->send(response);
+                } 
+                else 
+                {
+                    AsyncWebServerResponse *response = request->beginResponse(500, "application/json", "{\"msg\":\"Error saving SR6 kinematics settings\"}");
+                    request->send(response);
+                }
+            });
+
             // //To upload through terminal you can use: curl -F "image=@firmware.bin" esp8266-webupdate.local/update
             // server->on("/update", HTTP_POST, [this](AsyncWebServerRequest *request){
             //         // the request handler is triggered after the upload has finished... 
@@ -438,6 +493,8 @@ class WebHandler : public HTTPBase {
             server->addHandler(motionProfileUpdateHandler);
             server->addHandler(channelsProfileUpdateHandler);
             server->addHandler(buttonsUpdateHandler);
+            server->addHandler(sr6KinematicsUpdateHandler);
+            server->addHandler(sr6CalibrationHandler);
             
             server->onNotFound([this](AsyncWebServerRequest *request) 
 			{

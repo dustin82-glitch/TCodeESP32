@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SR6 Kinematics Calibration</title>
+<style>
+    body { font-family: sans-serif; background: #1e1e1e; color: #ddd; padding: 16px; max-width: 1100px; }
+    h2, h3 { color: #fff; }
+    a { color: #4ea1f3; }
+    table { border-collapse: collapse; margin-top: 12px; width: 100%; }
+    th, td { border: 1px solid #444; padding: 5px 6px; text-align: center; }
+    th { background: #2a2a2a; }
+    input[type=number] { width: 70px; background: #111; color: #ddd; border: 1px solid #555; padding: 3px; }
+    select { background: #111; color: #ddd; border: 1px solid #555; padding: 3px; }
+    button { padding: 6px 12px; margin: 2px; cursor: pointer; background: #333; color: #eee; border: 1px solid #666; border-radius: 3px; }
+    button:hover { background: #444; }
+    button.big { padding: 10px 18px; font-size: 1.05em; }
+    button.danger { background: #6a2a2a; }
+    button.go { background: #2a5a2a; }
+    .box { background: #262626; border: 1px solid #444; border-radius: 4px; padding: 10px 14px; margin-top: 12px; }
+    .hint { color: #aaa; font-size: 0.9em; }
+    .ok { color: #5cb85c; } .warn { color: #f0ad4e; } .err { color: #d9534f; }
+    #status { margin-top: 10px; font-weight: bold; min-height: 1.2em; }
+    #log { width: 100%; height: 120px; background: #111; color: #bbb; border: 1px solid #444; font-family: monospace; font-size: 11px; }
+    .mode-on { color: #f0ad4e; font-weight: bold; }
+    textarea.json { width: 100%; height: 90px; background: #111; color: #bbb; border: 1px solid #444; font-family: monospace; font-size: 11px; }
+</style>
+</head>
+<body>
+<a href="/">&larr; Back to settings</a>
+<h2>SR6 Kinematics Calibration</h2>
+<p>Teaches the firmware where each servo horn physically sits at its <b>ZERO pulse</b>. This is the only
+thing the geometry cannot know by itself (it depends on which spline tooth you pressed the horn onto).
+The result is stored in the kinematics geometry (<code>/sr6Kinematics.json</code>) and used by
+"SR6 advanced kinematics".</p>
+
+<div class="box">
+    <b>Procedure</b>
+    <ol>
+        <li>Remove the sleeve. Make sure nothing can be pinched — the servos will move to raw pulses.</li>
+        <li>Press <b>Enable calibration</b>: all six servos go to their ZERO pulses and T-Code is ignored.</li>
+        <li>For each servo, jog it with the buttons until the horn <i>pin</i> is exactly at a reference angle
+            (use a square against the base plate), choose that reference in the dropdown and press <b>Set</b>.</li>
+        <li>Alternatively measure the horn angle with a protractor while the servo is at ZERO and type it into "Horn @ZERO".</li>
+        <li>Press <b>Go to home pose</b> to check the solver's neutral position, then <b>Disable calibration</b>.</li>
+    </ol>
+    <span class="hint">Angle convention (in the horn's swing plane): <b>0°</b> = parallel to the base plate pointing toward the orifice end,
+    <b>90°</b> = straight away from the base plate (toward the receiver), <b>180°</b> = parallel to the base plate pointing away from the orifice end.
+    For the pitcher arms the angle refers to the <i>link pin</i>, not the horn screw-line.</span>
+</div>
+
+<div class="box">
+    <button id="btnEnable" class="big go">Enable calibration</button>
+    <button id="btnDisable" class="big danger">Disable calibration</button>
+    <button id="btnZero" class="big">All servos to ZERO</button>
+    <button id="btnHome" class="big">Go to home pose</button>
+    <button id="btnRefresh">Refresh</button>
+    <span id="modeState" style="margin-left:14px"></span>
+    <div id="status"></div>
+</div>
+
+<table id="legTable">
+    <thead>
+        <tr><th>Servo</th><th>ZERO µs</th><th>Current µs</th><th>Jog</th><th>Horn angle now</th><th>Reference the pin is at</th><th></th><th>Horn @ZERO (°)</th><th>Home angle / µs</th></tr>
+    </thead>
+    <tbody></tbody>
+</table>
+
+<h3>Geometry JSON</h3>
+<p class="hint">Full geometry as used by the solver. Produce it with the desktop <b>SR6 Kinematics Editor</b> (tools/sr6-editor) and paste it here, or edit carefully. Saving reloads the solver immediately.</p>
+<textarea id="geomJson" class="json"></textarea><br>
+<button id="btnLoadGeom">Reload from device</button>
+<button id="btnSaveGeom" class="go">Save geometry to device</button>
+
+<h3>Log</h3>
+<textarea id="log" readonly></textarea>
+
+<script>
+const names = ['LL','LR','UL','UR','PL','PR'];
+const refs = [[90,'90° – straight up from base plate (toward receiver)'],[0,'0° – flat, toward orifice end'],[180,'180° – flat, away from orifice end'],[-90,'-90° – straight down into base'],[45,'45°'],[135,'135°']];
+let state = null;
+function log(m) { const l = document.getElementById('log'); l.value += new Date().toLocaleTimeString() + ' ' + m + '\n'; l.scrollTop = l.scrollHeight; }
+function setStatus(m, cls) { const s = document.getElementById('status'); s.textContent = m; s.className = cls || ''; }
+async function api(body) {
+    const r = await fetch('/sr6Calibration', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    log(JSON.stringify(body) + ' -> ' + (j.ok ? 'ok' : 'FAILED'));
+    if (!j.ok) setStatus('Command failed: ' + JSON.stringify(body), 'err');
+    render(j);
+    return j;
+}
+async function refresh() { const r = await fetch('/sr6Calibration'); render(await r.json()); }
+function render(s) {
+    state = s;
+    document.getElementById('modeState').innerHTML = s.enabled ? '<span class="mode-on">CALIBRATION MODE ON – servos at raw pulses</span>' : 'Calibration mode off' + (s.advancedKinematics ? ' (advanced kinematics active)' : ' (stock kinematics active)');
+    const tb = document.querySelector('#legTable tbody'); tb.innerHTML = '';
+    s.legs.forEach((l, i) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${l.name}</b></td><td>${l.zeroUs}</td><td><input type="number" value="${l.us}" step="1" min="500" max="2500" data-i="${i}" class="us"></td>
+            <td><button data-i="${i}" data-d="-50">−50</button><button data-i="${i}" data-d="-10">−10</button><button data-i="${i}" data-d="-1">−1</button>
+                <button data-i="${i}" data-d="1">+1</button><button data-i="${i}" data-d="10">+10</button><button data-i="${i}" data-d="50">+50</button></td>
+            <td>${l.hornAngleNowDeg.toFixed(1)}°</td>
+            <td><select data-i="${i}" class="ref">${refs.map(r => `<option value="${r[0]}">${r[1]}</option>`).join('')}</select></td>
+            <td><button data-i="${i}" class="sethome go">Set</button></td>
+            <td><input type="number" value="${l.hornZeroAngleDeg.toFixed(2)}" step="0.5" data-i="${i}" class="hz"></td>
+            <td class="${l.homeReachable ? 'ok' : 'err'}">${l.homeThetaDeg.toFixed(1)}° / ${l.homeUs} µs${l.homeReachable ? '' : ' UNREACHABLE'}</td>`;
+        tb.appendChild(tr);
+    });
+    tb.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => api({ action: 'jog', leg: +b.dataset.i, value: +b.dataset.d }));
+    tb.querySelectorAll('input.us').forEach(inp => inp.onchange = () => api({ action: 'servo', leg: +inp.dataset.i, value: +inp.value }));
+    tb.querySelectorAll('input.hz').forEach(inp => inp.onchange = () => api({ action: 'sethornzero', leg: +inp.dataset.i, value: +inp.value }).then(() => setStatus('Horn @ZERO saved for ' + names[inp.dataset.i], 'ok')));
+    tb.querySelectorAll('button.sethome').forEach(b => b.onclick = () => {
+        const i = +b.dataset.i; const ref = +tb.querySelector(`select.ref[data-i="${i}"]`).value;
+        api({ action: 'sethome', leg: i, value: ref }).then(j => { if (j.ok) setStatus(`${names[i]}: horn @ZERO = ${j.legs[i].hornZeroAngleDeg.toFixed(2)}° saved`, 'ok'); });
+    });
+}
+document.getElementById('btnEnable').onclick = () => api({ action: 'enable' }).then(() => setStatus('Calibration enabled – servos at ZERO', 'warn'));
+document.getElementById('btnDisable').onclick = () => api({ action: 'disable' }).then(() => setStatus('Calibration disabled – T-Code control restored', 'ok'));
+document.getElementById('btnZero').onclick = () => api({ action: 'zero' });
+document.getElementById('btnHome').onclick = () => api({ action: 'home' }).then(() => setStatus('Servos at the solver home pose (T-Code neutral)', 'ok'));
+document.getElementById('btnRefresh').onclick = refresh;
+async function loadGeom() { const r = await fetch('/sr6Kinematics'); document.getElementById('geomJson').value = JSON.stringify(await r.json(), null, 1); log('geometry loaded'); }
+document.getElementById('btnLoadGeom').onclick = loadGeom;
+document.getElementById('btnSaveGeom').onclick = async () => {
+    let g; try { g = JSON.parse(document.getElementById('geomJson').value); } catch (e) { return setStatus('Invalid JSON: ' + e.message, 'err'); }
+    const r = await fetch('/sr6Kinematics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(g) });
+    setStatus(r.ok ? 'Geometry saved' : 'Save failed: ' + r.status, r.ok ? 'ok' : 'err'); log('geometry save ' + r.status);
+    refresh();
+};
+refresh().then(loadGeom).catch(e => setStatus('Cannot reach device API: ' + e.message, 'err'));
+</script>
+</body>
+</html>

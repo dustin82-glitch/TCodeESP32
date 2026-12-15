@@ -13,6 +13,7 @@
 #define BUTTON_SETTINGS_PATH "/buttons.json"
 #define MOTION_PROFILE_SETTINGS_PATH "/motionProfiles.json"
 #define CHANNELS_SETTINGS_PATH "/channels.json"
+#define SR6_KINEMATICS_SETTINGS_PATH "/sr6Kinematics.json"
 #define DEBUG_INFO_PATH "/debugInfo.json"
 
 // Setting defaults
@@ -105,6 +106,7 @@
 #define INVERSE_STROKE_DEFAULT false
 #define INVERSE_PITCH_DEFAULT false
 #define INVERSE_TWIST_DEFAULT false
+#define SR6_ADVANCED_KINEMATICS_DEFAULT false
 #define LUBE_AMOUNT_DEFAULT 255
 #define LUBE_ENABLED_DEFAULT false
 #define DISPLAY_ENABLED_DEFAULT false
@@ -238,6 +240,7 @@
 #define INVERSE_STROKE "inverseStroke"
 #define INVERSE_PITCH "inversePitch"
 #define INVERSE_TWIST "inverseTwist"
+#define SR6_ADVANCED_KINEMATICS "sr6AdvancedKinematics"
 #define LUBE_AMOUNT "lubeAmount"
 #define LUBE_ENABLED "lubeEnabled"
 #define DISPLAY_ENABLED "displayEnabled"

@@ -18,6 +18,7 @@
 	<script defer type="text/javascript" src="buttons-min.js"></script>
 	<script defer type="text/javascript" src="range-slider-min.js"></script>
 	<script defer type="text/javascript" src="esp-timer-setup-min.js"></script>
+	<script defer type="text/javascript" src="sr6-comparison-min.js"></script>
 	<script defer type="text/javascript" src="settings-min.js"></script>
   <script>
     /*to prevent Firefox FOUC, this must be here*/
@@ -622,6 +623,22 @@
 							</div>
 							<div class="tCell">
 								<input id="inverseStroke" type="checkbox" onclick="setInverseStroke()"></input>
+							</div>
+						</div>
+						<div class="tRow sr6Only hidden">
+							<div class="tCell">
+								<span title="Drive the SR6 with the full six-leg 3D inverse kinematics (orifice-centred pose) instead of the stock planar model. Calibrate the horn angles first.">SR6 advanced kinematics (full 3D IK)</span> 
+							</div>
+							<div class="tCell">
+								<input id="sr6AdvancedKinematics" type="checkbox" onclick="setSr6AdvancedKinematics()"></input>
+							</div>
+						</div>
+						<div class="tRow sr6Only hidden">
+							<div class="tCell">
+								<span>SR6 kinematics calibration</span> 
+							</div>
+							<div class="tCell">
+								<a href="/sr6-calibration-min.html" target="_blank">Open calibration page</a>
 							</div>
 						</div>
 						<div class="tRow osrOnly">
@@ -1275,6 +1292,22 @@
 					<div id="deviceRangesTable" class="formTable formTableModal"></div>
 				</div>
 				<div id="channelTestsTable" class="formTable">
+				</div>
+				<div id="servoComparisonTable" class="formTable sr6Only">
+					<div class="tHeader"><h3>SR6 Servo comparison</h3></div>
+					<p><a href="/emulator-min.html">Open live SR6 emulator and device settings</a></p>
+					<p class="instruction-text">Enable advanced-kinematics comparison mode and DEBUG logging.
+						Microseconds: raw / limited. Stock drives the servos.
+						PWM is controller output readback, not measured servo position.</p>
+					<div class="servo-comparison-scroll">
+						<table id="servoComparison">
+							<thead><tr><th>Servo</th><th>Stock</th><th>Advanced</th><th>PWM</th><th>Adv - Stock</th></tr></thead>
+							<tbody id="servoComparisonRows"></tbody>
+						</table>
+					</div>
+					<p id="servoComparisonStatus" role="status"></p>
+					<button id="btnExportComparison" class="formButton" disabled>Export Comparison CSV</button>
+					<button id="btnClearComparison" class="formButton">Clear Comparison History</button>
 				</div>
 				<div id="loggingAndCommandsTable" class="formTable">
 					<div id="systemInfoTableBody">
