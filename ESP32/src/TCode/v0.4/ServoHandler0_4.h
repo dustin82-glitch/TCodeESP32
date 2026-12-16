@@ -75,6 +75,7 @@ public:
             m_tcode->addAxis(TCODE_CHANNEL_SURGE, *surge);
             sway = new Axis(TCODE_MID);
             m_tcode->addAxis(TCODE_CHANNEL_SWAY, *sway);
+            m_tcode->addAxis(TCODE_CHANNEL_SR6_FRAME, m_sr6Frame);
         }
         roll = new Axis(TCODE_MID);
         m_tcode->addAxis(TCODE_CHANNEL_ROLL, *roll);
@@ -193,11 +194,8 @@ public:
     
     void read(const char* input, size_t len) override
     {
-        // for (int i = 0; i < len; i++) 
-        // {
-        //     read(input[i]);
-        // }
-        m_tcode->stringInput(input);
+        // Serial reads end in a newline, not necessarily a NUL. Never replay a previous line's tail.
+        for (size_t i = 0; i < len && input[i]; ++i) m_tcode->byteInput(input[i]);
     }
 
     void read(byte input) override 
@@ -275,6 +273,8 @@ private:
     int m_pitchRightServo_Int = -1;
 
     SR6Output m_sr6Output;
+    Axis m_sr6Frame{0, Axis::Mode::Switch};
+    bool m_sr6Global = false;
     bool m_sr6Transition = false;
     bool m_sr6Advanced = false;
     uint32_t m_sr6StopGeneration = 0;
@@ -376,6 +376,7 @@ private:
         }
         surgeTCode = channelRead(TCODE_CHANNEL_SURGE, surge);
         swayTCode = channelRead(TCODE_CHANNEL_SWAY, sway);
+        const bool global = advanced && m_sr6Frame.getPosition() == 9999;
         int us[7] = {};
         bool holdTwist = twistStopped() && !calibration && !m_sr6Transition;
         int r0 = calibration || m_sr6Transition ? TCODE_MID :
@@ -393,6 +394,7 @@ private:
             SR6Command cmd = m_sr6Transition ? SR6Command{} :
                 k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
                     m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch(), r0);
+            cmd.global = global;
             if (!k.solvePulses(cmd, us)) {
                 warnSR6("Pose outside reach, travel or arm window; holding all six arms");
                 return coupled || holdTwist ? -2 : r0;
@@ -407,11 +409,14 @@ private:
         }
         bool transition = m_sr6Transition;
         if (!advanced && !calibration && !transition) m_sr6Output.initialized = false;
-        bool reached = m_sr6Output.advance(us, millis(), calibration || transition);
+        bool reached = m_sr6Output.advance(us, millis(), calibration || transition || global != m_sr6Global);
         writeSR6Servos(m_sr6Output.us);
         memcpy(SettingsHandler::sr6LastUs, m_sr6Output.us, sizeof(SettingsHandler::sr6LastUs));
         if (calibration) SettingsHandler::sr6AtTarget = reached;
-        else if (reached) m_sr6Transition = false;
+        else if (reached) {
+            m_sr6Transition = false;
+            m_sr6Global = global;
+        }
         if (calibration || transition) return positionalTwist() ? m_sr6Output.us[6] * 5 : -2;
         return coupled ? m_sr6Output.us[6] * 5 : holdTwist ? -2 : r0;
     }

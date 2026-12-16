@@ -92,6 +92,7 @@
 #define TCODE_CHANNEL_SUCK_LEVEL "A1"
 #define TCODE_CHANNEL_LUBE "A2"
 #define TCODE_CHANNEL_AUX "A3"
+#define TCODE_CHANNEL_SR6_FRAME "A4"
 
 #include "channel.h"
 const Channel ChannelMapV3[14] = {

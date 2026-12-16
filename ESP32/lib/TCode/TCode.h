@@ -98,7 +98,7 @@ public:
 
 
 protected:
-    TCodeCallback tcode_callback;
+    TCodeCallback tcode_callback = nullptr;
 
 private:
     // Internal storage — fixed arrays of pointers, one per channel type

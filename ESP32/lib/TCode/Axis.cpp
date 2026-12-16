@@ -58,8 +58,10 @@
 // ============================================
 //           AXIS HANDLER CLASS
 // ============================================
-Axis::Axis(uint16_t startPosIn)
-    : startTime(millis()),                    // stamp the moment of creation
+Axis::Axis(uint16_t startPosIn, Mode modeIn)
+    : bufferSet(false),
+      mode(modeIn),
+      startTime(millis()),                    // stamp the moment of creation
       duration(0),
       startPos(startPosIn),
       endPos(startPosIn),
@@ -72,8 +74,7 @@ Axis::Axis(uint16_t startPosIn)
       coeffA(0),
       coeffB(0),
       coeffC(0),
-      coeffD((int64_t)startPosIn << 16),   // ready for instant hold
-      bufferSet(false)
+      coeffD((int64_t)startPosIn << 16)   // ready for instant hold
 {
 
 }
@@ -133,6 +134,12 @@ bool Axis::setAxis()
     // Skip this function and return a negative if the buffer isn't set
     if (!bufferSet) { return false; }
     stoppedByCommand = false;
+    if (isSwitch()) {
+        setPos(bufferTargetPos);
+        bufferSet = false;
+        startTime = millis();
+        return true;
+    }
 
     // Starting position for any new movement is always the current position
     uint16_t startPosIn = getPosition();

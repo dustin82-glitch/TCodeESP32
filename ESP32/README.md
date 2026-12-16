@@ -32,13 +32,23 @@ setting (main page, SR6 section):
   (`lib/struct/sr6Kinematics.h`). Each servo angle is solved in closed form so that
   the 3D distance from its horn pin to the receiver joint equals the real link
   length. Translations move the orifice (TCP) and roll/pitch rotate about it
-  (or about the receiver pivot, selectable). Stroke follows the posed, tilted tool axis.
+  (or about the receiver pivot, selectable). By default stroke follows the posed, tilted tool axis.
   Each leg uses its assembled root independently of the calibrated ZERO angle.
   Invalid reach, angle or pulse targets hold the complete previous arm output. Output
   steps are limited to 4 µs/ms (1 µs/ms during calibration and neutral handoff), with
   at most 10 ms of elapsed time per update. This is not collision detection.
   DSTOP interrupts pending output ramps. Positional twist holds and velocity
   drives receive neutral. Resume with fresh motion commands after releasing pause.
+
+In advanced SR6 v0.4, `A40000` selects the original tool axes (boot default) and
+`A49999` selects fixed global axes: increasing L0 moves +Y in the editor frame
+(-Y for legacy mirrored geometry), L1 moves -Z and L2 moves -X, before inversion.
+Use exactly four digits without timing modifiers. The selection commits at newline
+with any motion on the same line and latches until changed or reset. It neither
+enables advanced IK nor releases DSTOP. Switch at neutral: existing axis values
+are reinterpreted and the arms slew toward the new target at up to 1 µs/ms.
+With TCP rotation centre selected, pitch and roll rotate around the translated
+tip in global mode. Spindle compensation is a separate option.
 
 Geometry lives in `/sr6Kinematics.json` (`GET/POST /sr6Kinematics`) and is authored
 with the desktop editor in the repository: `tools/sr6-editor` (`node build.mjs`

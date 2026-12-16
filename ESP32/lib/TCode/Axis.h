@@ -62,8 +62,9 @@ enum class MoveStyle {
 class Axis {
 public:
 
-  // Constructor
-  Axis(uint16_t startPosIn = 5000);  
+  enum class Mode { Motion, Switch };
+  Axis(uint16_t startPosIn = 5000, Mode mode = Mode::Motion);
+  bool isSwitch() const { return mode == Mode::Switch; }
 
   // Returns the current axis position
   uint16_t getPosition();
@@ -101,6 +102,7 @@ private:
   int32_t bufferGradient;       // Associated gradient parameter where approriate
   bool bufferSet;               // Flag to register if the buffer is loaded and ready
   bool stoppedByCommand = false;
+  Mode mode;
 
   // Current movement parameters
   unsigned long startTime;      // start time for the axis movement

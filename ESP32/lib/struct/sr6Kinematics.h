@@ -96,6 +96,7 @@ struct SR6Leg {
 struct SR6Command {
     float stroke, surge, sway;  // mm along strokeDir/surgeDir/swayDir
     float rollDeg, pitchDeg, twistDeg; // separate T-wist spindle, not platform yaw
+    bool global = false;
 };
 
 struct SR6Pose {
@@ -238,12 +239,18 @@ struct SR6KinematicsSettings
         using namespace SR6Math;
         Mat3 R0 = homeRotation();
         Mat3 Rt = toolFrameRotation();
-        SR6Vec3 sDir = mul(Rt, unit(strokeDir)), suDir = mul(Rt, unit(surgeDir)), swDir = mul(Rt, unit(swayDir));
         Mat3 Rp = axisAngle(mul(Rt, unit(pitchAxis)), cmd.pitchDeg * DEG_TO_RAD_F);
         Mat3 Rr = axisAngle(mul(Rt, unit(rollAxis)), cmd.rollDeg * DEG_TO_RAD_F);
         Mat3 R = mul(mul(Rr, Rp), R0);
-        SR6Vec3 strokeAxis = mul(R, mulT(R0, sDir));
-        SR6Vec3 t = add(homePosition, add(scale(strokeAxis, cmd.stroke), add(scale(suDir, cmd.surge), scale(swDir, cmd.sway))));
+        SR6Vec3 t;
+        if (cmd.global) {
+            // Legacy geometry mirrors base Y; the editor migrates it on import.
+            t = add(homePosition, {-cmd.sway, strokeDir.y < -1e-6f ? -cmd.stroke : cmd.stroke, -cmd.surge});
+        } else {
+            SR6Vec3 sDir = mul(Rt, unit(strokeDir)), suDir = mul(Rt, unit(surgeDir)), swDir = mul(Rt, unit(swayDir));
+            SR6Vec3 strokeAxis = mul(R, mulT(R0, sDir));
+            t = add(homePosition, add(scale(strokeAxis, cmd.stroke), add(scale(suDir, cmd.surge), scale(swDir, cmd.sway))));
+        }
         SR6Vec3 centre = rotateAboutPivot ? SR6Vec3{ 0, 0, 0 } : tcpOffset;
         SR6Pose pose;
         pose.R = R;

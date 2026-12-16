@@ -225,6 +225,14 @@ void TCode::processAxisCommand(const char* cmd) {
     }
     if (!ax) return;
 
+    // Switches commit with the rest of the line, without short-form padding or interpolation.
+    if (ax->isSwitch()) {
+        if (!strcmp(cmd + 2, "0000")) ax->prepAxis(0);
+        else if (!strcmp(cmd + 2, "9999")) ax->prepAxis(9999);
+        else respond("Invalid switch: expected 0000 or 9999 without modifiers\r\n");
+        return;
+    }
+
     // Parse target position (up to first 4 digits after channel)
     uint16_t targetPos = 0;
     size_t i = 2;  // skip letter + digit
