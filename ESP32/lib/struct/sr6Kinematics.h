@@ -107,7 +107,65 @@ struct SR6Pose {
 struct SR6Hold {
     const char* reason = nullptr;
     int leg = -1;
+    int probe = -1, zone = -1;  // keep-out hold: indices into probes[] / zones[]
 };
+
+// Keep-out box, axis-aligned in its frame (mm): the base ("world"), the receiver, or a leg's link frame
+// (origin at the horn pin, x toward the receiver joint, y = the servo axis made perpendicular to x).
+static constexpr int8_t SR6_FRAME_WORLD = -2, SR6_FRAME_RECEIVER = -1;
+#define SR6_MAX_ZONES 32
+#define SR6_MAX_PROBES 24
+#define SR6_BOX_NAME 16
+struct SR6Box {
+    char name[SR6_BOX_NAME];
+    int8_t frame;
+    SR6Vec3 min, max;
+};
+
+struct SR6OrientedBox {
+    SR6Vec3 c;
+    SR6Math::Mat3 R;            // columns = box axes in the base frame
+    float h[3];
+    float r;
+};
+
+namespace SR6KeepOut {
+    static inline float at(const SR6Vec3& v, int k) { return k == 0 ? v.x : k == 1 ? v.y : v.z; }
+    static inline SR6OrientedBox place(const SR6Math::Mat3& R, const SR6Vec3& o, const SR6Box& b) {
+        SR6OrientedBox out;
+        SR6Vec3 centre = SR6Math::scale(SR6Math::add(b.min, b.max), 0.5f);
+        out.c = SR6Math::add(o, SR6Math::mul(R, centre));
+        out.R = R;
+        out.h[0] = (b.max.x - b.min.x) * 0.5f; out.h[1] = (b.max.y - b.min.y) * 0.5f; out.h[2] = (b.max.z - b.min.z) * 0.5f;
+        out.r = sqrtf(out.h[0] * out.h[0] + out.h[1] * out.h[1] + out.h[2] * out.h[2]);
+        return out;
+    }
+    // Separating-axis test (Ericson, Real-Time Collision Detection 4.4.1), as boxesOverlap in sr6-ik.js. Touching overlaps.
+    static inline bool overlap(const SR6OrientedBox& a, const SR6OrientedBox& b) {
+        SR6Vec3 d = SR6Math::sub(b.c, a.c);
+        if (SR6Math::dot(d, d) > (a.r + b.r) * (a.r + b.r)) return false;
+        float R[3][3], AR[3][3], t[3];
+        for (int i = 0; i < 3; i++) {
+            t[i] = d.x * a.R.m[0][i] + d.y * a.R.m[1][i] + d.z * a.R.m[2][i];
+            for (int j = 0; j < 3; j++) {
+                R[i][j] = a.R.m[0][i] * b.R.m[0][j] + a.R.m[1][i] * b.R.m[1][j] + a.R.m[2][i] * b.R.m[2][j];
+                AR[i][j] = fabsf(R[i][j]) + 1e-6f;
+            }
+        }
+        for (int i = 0; i < 3; i++)
+            if (fabsf(t[i]) > a.h[i] + b.h[0] * AR[i][0] + b.h[1] * AR[i][1] + b.h[2] * AR[i][2]) return false;
+        for (int j = 0; j < 3; j++)
+            if (fabsf(t[0] * R[0][j] + t[1] * R[1][j] + t[2] * R[2][j]) > a.h[0] * AR[0][j] + a.h[1] * AR[1][j] + a.h[2] * AR[2][j] + b.h[j]) return false;
+        for (int i = 0; i < 3; i++) {
+            int i1 = (i + 1) % 3, i2 = (i + 2) % 3;
+            for (int j = 0; j < 3; j++) {
+                int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+                if (fabsf(t[i2] * R[i1][j] - t[i1] * R[i2][j]) > a.h[i1] * AR[i2][j] + a.h[i2] * AR[i1][j] + b.h[j1] * AR[i][j2] + b.h[j2] * AR[i][j1]) return false;
+            }
+        }
+        return true;
+    }
+}
 
 struct SR6MotionStatus {
     SR6Command target{};
@@ -146,6 +204,14 @@ struct SR6KinematicsSettings
     bool compensateTwist = false;
     bool rotateAboutPivot;      // false = rotate about the TCP (orifice)
     SR6Leg legs[SR6_LEG_COUNT];
+    // Keep-out (geometry v3 "collision"): every probe is tested against every zone in a different frame.
+    // Zones are world or receiver boxes, probes receiver or link boxes; margins are built into the zones.
+    static constexpr float MAX_KEEP_OUT_MARGIN_MM = 100.0f;
+    float keepOutMarginMm = 0;
+    int zoneCount = 0, probeCount = 0;
+    SR6Box zones[SR6_MAX_ZONES];
+    SR6Box probes[SR6_MAX_PROBES];
+    bool homeClear = true;
 
     SR6KinematicsSettings() { setDefaults(); }
 
@@ -168,6 +234,8 @@ struct SR6KinematicsSettings
         strokeHalfMm = 60.0f; surgeHalfMm = 30.0f; swayHalfMm = 30.0f;
         rollHalfDeg = 26.6f; pitchHalfDeg = 25.0f;
         rotateAboutPivot = false;
+        keepOutMarginMm = 0;
+        zoneCount = probeCount = 0;
         // Links attach outside the 140 mm wide receiver body: lower link inner (72), upper outer (76).
         // Pitch servos sit back-to-back (shafts at +-7.5); the pitch link rides the outboard face of the pitcher.
         const float lowerX = 72.0f, upperX = 76.0f, pitchHornX = 13.25f, pitchJointX = 73.25f;
@@ -228,12 +296,57 @@ struct SR6KinematicsSettings
         }
         SR6Command home = { 0, 0, 0, 0, 0, 0 };
         SR6Pose pose = poseFromCommand(home);
+        float theta[SR6_LEG_COUNT];
         for (int i = 0; i < SR6_LEG_COUNT; i++) {
             SR6Vec3 Pw = platformJointWorld(i, pose);
             bool ok;
             legs[i].homeTheta = solveLeg(i, Pw, 0.0f, ok);
             legs[i].homeReachable = ok;
+            theta[i] = legs[i].homeTheta;
         }
+        int probe, zone;
+        homeClear = !keepOutHit(pose, theta, probe, zone);
+    }
+
+    // Link frame of leg i (columns): x toward the receiver joint, y = servo axis made perpendicular, z = x cross y.
+    SR6Math::Mat3 linkFrame(int i, const SR6Vec3& tip, const SR6Vec3& joint) const {
+        using namespace SR6Math;
+        SR6Vec3 c1 = unit(sub(joint, tip)), u = legs[i].axis;
+        SR6Vec3 c2 = sub(u, scale(c1, dot(u, c1)));
+        if (norm(c2) < 1e-6f) c2 = cross(c1, fabsf(c1.x) < 0.9f ? SR6Vec3{1, 0, 0} : SR6Vec3{0, 1, 0});
+        c2 = unit(c2);
+        SR6Vec3 c3 = cross(c1, c2);
+        Mat3 R;
+        R.m[0][0] = c1.x; R.m[0][1] = c2.x; R.m[0][2] = c3.x;
+        R.m[1][0] = c1.y; R.m[1][1] = c2.y; R.m[1][2] = c3.y;
+        R.m[2][0] = c1.z; R.m[2][1] = c2.z; R.m[2][2] = c3.z;
+        return R;
+    }
+
+    // First probe (probe-major order, as keepOutHit in sr6-ik.js) inside a zone for a pose and horn angles.
+    bool keepOutHit(const SR6Pose& pose, const float theta[SR6_LEG_COUNT], int& probe, int& zone) const {
+        using namespace SR6Math;
+        probe = zone = -1;
+        if (!zoneCount || !probeCount) return false;
+        Mat3 R[SR6_LEG_COUNT + 2];
+        SR6Vec3 o[SR6_LEG_COUNT + 2];
+        R[0] = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}; o[0] = {0, 0, 0};
+        R[1] = pose.R; o[1] = pose.pos;
+        for (int i = 0; i < SR6_LEG_COUNT; i++) {
+            o[i + 2] = hornTip(i, theta[i]);
+            R[i + 2] = linkFrame(i, o[i + 2], platformJointWorld(i, pose));
+        }
+        for (int p = 0; p < probeCount; p++) {
+            const int pf = probes[p].frame + 2;
+            SR6OrientedBox pb = SR6KeepOut::place(R[pf], o[pf], probes[p]);
+            for (int z = 0; z < zoneCount; z++) {
+                const int zf = zones[z].frame + 2;
+                if (zf == pf || !SR6KeepOut::overlap(SR6KeepOut::place(R[zf], o[zf], zones[z]), pb)) continue;
+                probe = p; zone = z;
+                return true;
+            }
+        }
+        return false;
     }
 
     // Tool-frame tilt in the receiver frame.
@@ -331,7 +444,13 @@ struct SR6KinematicsSettings
                 out.allOk = false;
             }
         }
-
+        int probe, zone;
+        if (out.allOk && keepOutHit(pose, out.theta, probe, zone)) {
+            const int leg = probes[probe].frame >= 0 ? probes[probe].frame : -1;
+            out.hold = {"Keep-out", leg, probe, zone};
+            out.allOk = false;
+            for (int i = 0; i < SR6_LEG_COUNT; i++) if (leg < 0 || leg == i) out.ok[i] = false;
+        }
     }
 
     float pinAngleDeg(int i, float theta) const {
@@ -383,6 +502,7 @@ struct SR6KinematicsSettings
     bool pulseAllowed(int i, float theta) const { return !pulseLimit(i, theta); }
 
     bool validHome() const {
+        if (!homeClear) return false;
         for (int i = 0; i < SR6_LEG_COUNT; ++i)
             if (!legs[i].homeReachable || !rawPulseAllowed(i, zeroUs[i]) || !pulseAllowed(i, legs[i].homeTheta)) return false;
         return true;

@@ -1,4 +1,5 @@
 #pragma once
+#include <string.h>
 #include <ArduinoJson.h>
 #include "sr6Kinematics.h"
 
@@ -41,8 +42,47 @@ namespace SR6Json {
         v.add(in.x); v.add(in.y); v.add(in.z);
     }
 
+    inline const char* frameName(int8_t frame) {
+        return frame == SR6_FRAME_WORLD ? "world" : frame == SR6_FRAME_RECEIVER ? "receiver" : names[frame];
+    }
+
+    inline void writeBoxes(JsonArray out, const SR6Box* boxes, int count) {
+        for (int i = 0; i < count; i++) {
+            JsonObject b = out.add<JsonObject>();
+            // A char array would be stored by size, not up to the terminator.
+            b["name"] = static_cast<const char*>(boxes[i].name);
+            b["frame"] = frameName(boxes[i].frame);
+            writeVec(b["min"].to<JsonArray>(), boxes[i].min);
+            writeVec(b["max"].to<JsonArray>(), boxes[i].max);
+        }
+    }
+
+    // zones: world or receiver frames; probes: receiver or a leg's link frame. Names 1-15 printable ASCII.
+    inline bool readBoxes(JsonVariantConst in, SR6Box* boxes, int& count, int max, bool zones) {
+        if (!in.is<JsonArrayConst>() || in.size() > (size_t)max) return false;
+        count = 0;
+        for (JsonVariantConst b : in.as<JsonArrayConst>()) {
+            SR6Box& box = boxes[count];
+            const char* name = b["name"].as<const char*>();
+            const char* frame = b["frame"].as<const char*>();
+            size_t length = name ? strlen(name) : 0;
+            if (!b["name"].is<const char*>() || !length || length >= SR6_BOX_NAME || !frame) return false;
+            for (size_t i = 0; i < length; i++) if (name[i] < 0x20 || name[i] > 0x7e) return false;
+            memcpy(box.name, name, length + 1);
+            box.frame = -3;
+            if (!strcmp(frame, "world") && zones) box.frame = SR6_FRAME_WORLD;
+            else if (!strcmp(frame, "receiver")) box.frame = SR6_FRAME_RECEIVER;
+            else if (!zones) for (int i = 0; i < SR6_LEG_COUNT; i++) if (!strcmp(frame, names[i])) box.frame = i;
+            if (box.frame == -3 || !vector(b["min"], box.min) || !vector(b["max"], box.max) ||
+                !(box.min.x < box.max.x && box.min.y < box.max.y && box.min.z < box.max.z)) return false;
+            count++;
+        }
+        return true;
+    }
+
     inline void encode(JsonObject doc, const SR6KinematicsSettings& k) {
-        doc["version"] = k.deadCentreMarginDeg > 0 ? 2 : 1;
+        const bool keepOut = k.zoneCount || k.probeCount;
+        doc["version"] = keepOut ? 3 : k.deadCentreMarginDeg > 0 ? 2 : 1;
         doc["units"] = "mm";
         doc["servo"]["maxServoRangeDeg"] = k.maxServoRangeDeg;
         for (int zero : k.zeroUs) doc["servo"]["zeroUs"].add(zero);
@@ -80,12 +120,18 @@ namespace SR6Json {
             writeVec(leg["axis"].to<JsonArray>(), l.axis);
             leg["hornRadius"] = l.hornRadius;
             leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
-            if (l.hasPulseWindow) doc["version"] = 2;
+            if (l.hasPulseWindow && !keepOut) doc["version"] = 2;
             writeWindows(leg, l);
             leg["linkLength"] = l.linkLength;
             writeVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
             leg["pulseSign"] = (int)l.pulseSign;
             leg["homeTheta"] = l.homeTheta;
+        }
+        if (keepOut) {
+            JsonObject c = doc["collision"].to<JsonObject>();
+            c["marginMm"] = k.keepOutMarginMm;
+            writeBoxes(c["zones"].to<JsonArray>(), k.zones, k.zoneCount);
+            writeBoxes(c["probes"].to<JsonArray>(), k.probes, k.probeCount);
         }
     }
 
@@ -94,7 +140,7 @@ namespace SR6Json {
         using namespace SR6Math;
         auto frame = json["frame"], receiver = json["receiver"], axes = receiver["axes"];
         auto t = json["tcode"], legs = json["legs"], servo = json["servo"];
-        if ((json["version"] != 1 && json["version"] != 2) || json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
+        if ((json["version"] != 1 && json["version"] != 2 && json["version"] != 3) || json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
             !vector(frame["strokeDir"], k.strokeDir, true) || !vector(frame["upDir"], k.upDir, true) ||
             !vector(frame["surgeDir"], k.surgeDir, true) || !vector(frame["swayDir"], k.swayDir, true) ||
             !vector(frame["pitchAxis"], k.pitchAxis, true) || !vector(frame["rollAxis"], k.rollAxis, true) ||
@@ -154,6 +200,17 @@ namespace SR6Json {
                 l.pulseMaxUs = pulses[1].as<int>();
                 if (l.pulseMinUs < k.MIN_US || l.pulseMaxUs > k.MAX_US || l.pulseMinUs >= l.pulseMaxUs) return false;
             }
+        }
+        auto collision = json["collision"];
+        k.zoneCount = k.probeCount = 0;
+        k.keepOutMarginMm = 0;
+        if (!collision.isUnbound()) {
+            // Boxes are fitted in the STL frame (orifice +Y); the editor converts older geometry first.
+            if (!collision.is<JsonObjectConst>() || k.strokeDir.y < -1e-6f ||
+                !number(collision["marginMm"], k.keepOutMarginMm) || k.keepOutMarginMm < 0 ||
+                k.keepOutMarginMm > k.MAX_KEEP_OUT_MARGIN_MM ||
+                !readBoxes(collision["zones"], k.zones, k.zoneCount, SR6_MAX_ZONES, true) ||
+                !readBoxes(collision["probes"], k.probes, k.probeCount, SR6_MAX_PROBES, false)) return false;
         }
         k.finalize();
         return k.validHome();

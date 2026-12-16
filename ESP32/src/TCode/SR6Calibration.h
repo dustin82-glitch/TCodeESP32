@@ -82,7 +82,9 @@ public:
             deserializeJson(update, value) || update.overflowed() ||
             !patchGeometry(doc.as<JsonObject>(), key, update.as<JsonVariantConst>()) || doc.overflowed())
             return reject("Invalid SR6 field or value");
-        SR6KinematicsSettings candidate;
+        std::unique_ptr<SR6KinematicsSettings> owner(new (std::nothrow) SR6KinematicsSettings());
+        if (!owner) return reject("Out of memory");
+        SR6KinematicsSettings& candidate = *owner;
         if (!SR6Json::decode(doc.as<JsonObjectConst>(), candidate))
             return reject("Invalid SR6 geometry, limits or Home");
         doc.clear();
@@ -108,6 +110,12 @@ public:
         out["ramping"] = motion.ramping;
         out["holdReason"] = motion.hold.reason;
         out["heldLeg"] = motion.hold.leg >= 0 ? SR6Json::names[motion.hold.leg] : nullptr;
+        // const char* is copied (a char array would be linked as a literal).
+        const bool keepOut = motion.hold.probe >= 0 && motion.hold.probe < k.probeCount &&
+            motion.hold.zone >= 0 && motion.hold.zone < k.zoneCount;
+        out["keepOutProbe"] = keepOut ? static_cast<const char*>(k.probes[motion.hold.probe].name) : nullptr;
+        out["keepOutZone"] = keepOut ? static_cast<const char*>(k.zones[motion.hold.zone].name) : nullptr;
+        out["keepOutBoxes"] = k.zoneCount + k.probeCount;
         out["atHome"] = atHome();
         out["target"] = nullptr;
         if (advanced && SettingsHandler::sr6Ready && !SettingsHandler::sr6CalibrationMode && motion.hasTarget) {
@@ -201,7 +209,9 @@ public:
             return true;
         }
         if (!atTarget || fabs(value) > 360) return reject("Wait for target and check angle");
-        auto candidate = k;
+        std::unique_ptr<SR6KinematicsSettings> owner(new (std::nothrow) SR6KinematicsSettings(k));
+        if (!owner) return reject("Out of memory");
+        SR6KinematicsSettings& candidate = *owner;
         if (!strcmp(action, "sethome"))
             value = k.hornZeroFromJog(i, pulses[i] - k.zeroUs[i], k.usPerRad(), value);
         else if (strcmp(action, "sethornzero")) return reject("Unknown action");

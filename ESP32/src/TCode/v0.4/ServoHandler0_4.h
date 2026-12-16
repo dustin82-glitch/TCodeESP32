@@ -410,7 +410,7 @@ private:
             cmd.global = global;
             if (!k.solvePulses(cmd, us, &motion.hold)) {
                 if (!coupled) motion.target.twistDeg = cmd.twistDeg;
-                warnSR6("Pose outside reach, travel or arm window; holding all six arms");
+                warnSR6("Pose outside reach, travel, arm window or keep-out box; holding all six arms");
                 return coupled || holdTwist ? -2 : r0;
             }
         } else {

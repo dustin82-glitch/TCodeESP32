@@ -40,6 +40,8 @@ SOFTWARE. */
 #include "struct/buttonSet.h"
 #include "struct/sr6GeometryJson.h"
 #include <mutex>
+#include <memory>
+#include <new>
 #include <atomic>
 #include "enum.h"
 #include "constants.h"
@@ -679,7 +681,10 @@ public:
     }
 
     static bool loadSR6Kinematics() {
-        SR6KinematicsSettings k;
+        // Heap: the settings (with keep-out boxes) are several KB, too large for the task stacks.
+        std::unique_ptr<SR6KinematicsSettings> owner(new (std::nothrow) SR6KinematicsSettings());
+        if (!owner) return false;
+        SR6KinematicsSettings& k = *owner;
         auto f = m_settingsFactory;
         f->getValue(MAX_SERVO_RANGE, k.maxServoRangeDeg);
         k.zeroUs[0] = f->getLeftServo_ZERO();
@@ -704,7 +709,9 @@ public:
 
     static bool saveSR6Kinematics(JsonObjectConst json) {
         std::lock_guard<std::mutex> lock(sr6Mutex);
-        SR6KinematicsSettings k;
+        std::unique_ptr<SR6KinematicsSettings> owner(new (std::nothrow) SR6KinematicsSettings());
+        if (!owner) return false;
+        SR6KinematicsSettings& k = *owner;
         if (sr6CalibrationMode || !json["servo"].is<JsonObjectConst>() || !SR6Json::decode(json, k)) {
             LogHandler::error(_TAG, "Invalid SR6 geometry, unreachable home or calibration active");
             return false;
