@@ -104,10 +104,24 @@ struct SR6Pose {
     SR6Vec3 pos;                // receiver origin (main pivot) in base frame
 };
 
+struct SR6Hold {
+    const char* reason = nullptr;
+    int leg = -1;
+};
+
+struct SR6MotionStatus {
+    SR6Command target{};
+    SR6Hold hold;
+    bool hasTarget = false;
+    bool global = false;
+    bool ramping = false;
+};
+
 struct SR6Solution {
     float theta[SR6_LEG_COUNT]; // radians from the ZERO horn direction
     bool ok[SR6_LEG_COUNT];     // false = pose unreachable for this leg (theta is the clamped nearest)
     bool allOk;
+    SR6Hold hold;
 };
 
 struct SR6KinematicsSettings
@@ -275,7 +289,7 @@ struct SR6KinematicsSettings
 
     // Lower arms point away from the orifice, upper and pitch arms toward it.
     // Changing the spline angle changes the pulse, not the assembly branch.
-    float solveLeg(int i, const SR6Vec3& Pw, float thetaRef, bool& ok) const {
+    float solveLeg(int i, const SR6Vec3& Pw, float thetaRef, bool& ok, bool* deadCentre = nullptr) const {
         using namespace SR6Math;
         const SR6Leg& l = legs[i];
         SR6Vec3 e = cross(l.axis, l.hornZeroDir);
@@ -293,7 +307,10 @@ struct SR6KinematicsSettings
         if (ratio > 1.0f) { ratio = 1.0f; ok = false; }
         if (ratio < -1.0f) { ratio = -1.0f; ok = false; }
         // |ratio| -> 1 is dead centre: the horn lines up with the shaft-to-joint line and can lock or flip.
-        if (fabsf(ratio) > cosf(deadCentreMarginDeg * DEG_TO_RAD_F)) ok = false;
+        if (fabsf(ratio) > cosf(deadCentreMarginDeg * DEG_TO_RAD_F)) {
+            if (deadCentre) *deadCentre = ok;
+            ok = false;
+        }
         float delta = acosf(ratio);
         float branch = (i < 2 ? 1.0f : -1.0f) * hornAngleSign(i);
         return thetaRef + wrapPi(phi + branch * delta - thetaRef);
@@ -302,11 +319,17 @@ struct SR6KinematicsSettings
     void solve(const SR6Command& cmd, SR6Solution& out) const {
         SR6Pose pose = poseFromCommand(cmd);
         out.allOk = true;
+        out.hold = {};
         for (int i = 0; i < SR6_LEG_COUNT; i++) {
             SR6Vec3 Pw = platformJointWorld(i, pose);
-            out.theta[i] = solveLeg(i, Pw, legs[i].homeTheta, out.ok[i]);
-            if (!pulseAllowed(i, out.theta[i])) out.ok[i] = false;
-            if (!out.ok[i]) out.allOk = false;
+            bool dead = false;
+            out.theta[i] = solveLeg(i, Pw, legs[i].homeTheta, out.ok[i], &dead);
+            const char* reason = out.ok[i] ? pulseLimit(i, out.theta[i]) : (dead ? "Dead centre" : "Link reach");
+            out.ok[i] = !reason;
+            if (reason && out.allOk) {
+                out.hold = {reason, i};
+                out.allOk = false;
+            }
         }
 
     }
@@ -345,12 +368,19 @@ struct SR6KinematicsSettings
         return true;
     }
 
-    bool pulseAllowed(int i, float theta) const {
+    const char* pulseLimit(int i, float theta) const {
         if (!isfinite(theta) || maxServoRangeDeg < 1 || maxServoRangeDeg > 360 ||
-            fabsf(theta) > maxServoRangeDeg * 0.5f * SR6Math::DEG_TO_RAD_F) return false;
+            fabsf(theta) > maxServoRangeDeg * 0.5f * SR6Math::DEG_TO_RAD_F) return "Servo travel";
         // The nearest whole microsecond can be just outside the geometric boundary.
-        return withinWindow(i, theta) && rawPulseAllowed(i, zeroUs[i] + pulseOffsetUs(i, theta, usPerRad()));
+        if (!withinWindow(i, theta)) return "Pin angle";
+        int us = zeroUs[i] + pulseOffsetUs(i, theta, usPerRad());
+        if (rawPulseAllowed(i, us)) return nullptr;
+        const auto& leg = legs[i];
+        if (leg.hasPulseWindow && (us < leg.pulseMinUs || us > leg.pulseMaxUs)) return "Pulse window";
+        if (!withinWindow(i, (us - zeroUs[i]) * (float)leg.pulseSign / usPerRad())) return "Pin angle";
+        return "Servo travel";
     }
+    bool pulseAllowed(int i, float theta) const { return !pulseLimit(i, theta); }
 
     bool validHome() const {
         for (int i = 0; i < SR6_LEG_COUNT; ++i)
@@ -359,10 +389,15 @@ struct SR6KinematicsSettings
     }
 
     // Commit all six pulses together or leave the previous output unchanged.
-    bool solvePulses(const SR6Command& cmd, int us[SR6_LEG_COUNT]) const {
+    bool solvePulses(const SR6Command& cmd, int us[SR6_LEG_COUNT], SR6Hold* hold = nullptr) const {
         SR6Solution sol;
         solve(cmd, sol);
-        if (!sol.allOk || !validHome()) return false;
+        if (hold) *hold = sol.hold;
+        if (!sol.allOk) return false;
+        if (!validHome()) {
+            if (hold) *hold = {"Invalid home"};
+            return false;
+        }
         for (int i = 0; i < SR6_LEG_COUNT; ++i)
             us[i] = zeroUs[i] + pulseOffsetUs(i, sol.theta[i], usPerRad());
         return true;

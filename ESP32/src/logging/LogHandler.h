@@ -291,6 +291,22 @@ public:
         return len;
     }
 
+    // Status replies are larger than the printf buffer. Keep each serial line atomic.
+    static void rawJsonLine(const String& line) {
+        LogHandler& log = getInstance();
+        xSemaphoreTake(log.m_xMutex, portMAX_DELAY);
+        Serial.println(line);
+        if (log.m_message_callback) {
+            char part[181];
+            for (size_t offset = 0; offset < line.length(); offset += sizeof(part) - 1) {
+                size_t len = strlcpy(part, line.c_str() + offset, sizeof(part));
+                log.m_message_callback(part, len < sizeof(part) ? len : sizeof(part) - 1, LogLevel::NONE);
+            }
+            log.m_message_callback("\n", 1, LogLevel::NONE);
+        }
+        xSemaphoreGive(log.m_xMutex);
+    }
+
     static const char *getLastError() { return getInstance().m_lastError; }
 
     static void setMessageCallback(LogCallback f) {

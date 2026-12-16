@@ -2,152 +2,489 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>SR6 Kinematics Calibration</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SR6 • Live kinematics &amp; calibration</title>
 <style>
-    body { font-family: sans-serif; background: #1e1e1e; color: #ddd; padding: 16px; max-width: 1100px; }
-    h2, h3 { color: #fff; }
-    a { color: #4ea1f3; }
-    table { border-collapse: collapse; margin-top: 12px; width: 100%; }
-    th, td { border: 1px solid #444; padding: 5px 6px; text-align: center; }
-    th { background: #2a2a2a; }
-    input[type=number] { width: 70px; background: #111; color: #ddd; border: 1px solid #555; padding: 3px; }
-    select { background: #111; color: #ddd; border: 1px solid #555; padding: 3px; }
-    button { padding: 6px 12px; margin: 2px; cursor: pointer; background: #333; color: #eee; border: 1px solid #666; border-radius: 3px; }
-    button:hover { background: #444; }
-    button.big { padding: 10px 18px; font-size: 1.05em; }
-    button.danger { background: #6a2a2a; }
-    button.go { background: #2a5a2a; }
-    .box { background: #262626; border: 1px solid #444; border-radius: 4px; padding: 10px 14px; margin-top: 12px; }
-    .hint { color: #aaa; font-size: 0.9em; }
-    .ok { color: #5cb85c; } .warn { color: #f0ad4e; } .err { color: #d9534f; }
-    #status { margin-top: 10px; font-weight: bold; min-height: 1.2em; }
-    #log { width: 100%; height: 120px; background: #111; color: #bbb; border: 1px solid #444; font-family: monospace; font-size: 11px; }
-    .mode-on { color: #f0ad4e; font-weight: bold; }
-    textarea.json { width: 100%; height: 90px; background: #111; color: #bbb; border: 1px solid #444; font-family: monospace; font-size: 11px; }
+    :root { color-scheme: dark; --bg:#0a1019; --panel:#121d2b; --line:#314052; --soft:#acbdd0; --accent:#6fe4cd; }
+    * { box-sizing:border-box; }
+    body { margin:auto; max-width:1120px; padding:clamp(12px,3vw,32px); background:var(--bg); color:#edf4ff;
+        font:16px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums; }
+    h1,h2,h3,p,ol { margin:0 0 .65rem; }
+    h1 { font-size:clamp(1.6rem,5vw,2.25rem); letter-spacing:-.04em; margin:0; }
+    h2 { font-size:1.25rem; margin:0; }
+    h3,summary { font-size:1rem; font-weight:650; }
+    summary { cursor:pointer; padding:.5rem 0; }
+    a,.ok { color:var(--accent); }
+    nav,.row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+    nav,.spread { justify-content:space-between; }
+    nav { margin-bottom:16px; font-size:.9rem; }
+    section { background:var(--panel); padding:clamp(12px,2vw,22px); border:1px solid var(--line); border-radius:16px; margin-top:16px; }
+    .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+    .tile,article { padding:12px; border:1px solid var(--line); border-radius:10px; background:#0c1521; }
+    .tile strong { display:block; font-size:1.25rem; line-height:1.3; }
+    label,small,.hint,.tile { color:var(--soft); font-size:.88rem; }
+    .metrics strong:not([class]) { color:#fff; }
+    .warn { color:#ffcc7b; }
+    .err { color:#ff9d9d; }
+    .warning { background:#31251d; border-left:3px solid #ffbf62; padding:12px; margin:12px 0; }
+    .badge { border:1px solid var(--line); border-radius:20px; padding:5px 12px; font-size:.85rem; }
+    .space { margin:12px 0; }
+    .target { grid-template-columns:repeat(5,minmax(0,1fr)); }
+    .target strong { color:var(--accent); }
+    .arm { display:grid; grid-template-columns:1fr auto auto; gap:4px 12px; align-items:baseline; }
+    .arm :not(:nth-child(3n+1)) { text-align:right; }
+    .arm .limits { grid-column:1/-1; margin-top:6px; padding-top:6px; border-top:1px solid var(--line); }
+    .held { border-color:#ffbf62; }
+    fieldset { margin:0; padding:0; border:0; min-width:0; }
+    input,select,button,textarea { font:inherit; color:inherit; background:#080f18; border:1px solid #43566e; border-radius:7px; padding:8px; min-height:42px; max-width:100%; }
+    input,textarea { display:block; width:100%; color:#edf4ff; }
+    input,select { font-size:16px; }
+    button { font-weight:600; cursor:pointer; padding:8px 13px; background:#213249; }
+    button:hover:enabled { border-color:var(--accent); }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    button:disabled,select:disabled,fieldset:disabled,textarea:read-only:not(#log) { opacity:.55; cursor:default; }
+    button.go { color:#0b2327; background:var(--accent); }
+    button.danger { color:#ffc7bf; background:#512932; }
+    textarea { resize:vertical; font:14px/1.45 monospace; margin:8px 0; }
+    .windows,.calibration { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .windows article { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .windows b { grid-column:1/-1; }
+    .calibration label { flex:1; min-width:0; }
+    .calibration article { margin-top:10px; }
+    .calibration .row { align-items:flex-end; margin:10px 0; }
+    .calibration select { width:100%; }
+    .jogs { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+    .jogs button { padding:6px 0; }
+    [role=status],.hint,.tile { overflow-wrap:anywhere; }
+    [role=status]:not(:empty) { margin:8px 0; }
+    @media(max-width:920px) {
+        #arms { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
+    @media(max-width:680px) {
+        #arms,.windows,.calibration { grid-template-columns:1fr; }
+        .target { grid-template-columns:repeat(3,minmax(0,1fr)); }
+        .grid { gap:6px; }
+        .tile { padding:9px; }
+        .tile strong { font-size:1rem; }
+        .metrics,.ranges { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
 </style>
 </head>
 <body>
-<a href="/">&larr; Back to settings</a>
-<h2>SR6 Kinematics Calibration</h2>
-<p>Teaches the firmware where each servo horn physically sits at its <b>ZERO pulse</b>. This is the only
-thing the geometry cannot know by itself (it depends on which spline tooth you pressed the horn onto).
-The result is stored in the kinematics geometry (<code>/sr6Kinematics.json</code>) and used by
-"SR6 advanced kinematics".</p>
-
-<div class="box">
-    <b>Procedure</b>
-    <ol>
-        <li>Remove the sleeve. Make sure nothing can be pinched — the servos will move to raw pulses.</li>
-        <li>Stop incoming motion. Press <b>Enable calibration</b>: the six arms ramp to ZERO. Wait for the hardware to settle before measuring.</li>
-        <li>For each servo, jog it with the buttons until the horn <i>pin</i> is exactly at a reference angle
-            (use a square against the base plate), choose that reference in the dropdown and press <b>Set</b>.</li>
-        <li>Alternatively measure the horn angle with a protractor while the servo is at ZERO and type it into "Horn @ZERO".</li>
-        <li>Press <b>Go to home pose</b> to check neutral. Verify advanced mode before disabling calibration; stock uses different pitch offsets. On exit the controller clears arm and twist targets and ramps to neutral.</li>
-    </ol>
-    <span class="hint">Angle convention (in the horn's swing plane): <b>0°</b> = parallel to the base plate pointing toward the orifice end,
-    <b>90°</b> = straight away from the base plate (toward the receiver), <b>180°</b> = parallel to the base plate pointing away from the orifice end.
-    For the pitcher arms the angle refers to the <i>link pin</i>, not the horn screw-line.</span>
-</div>
-
-<div class="box">
-    <button id="btnEnable" class="big go">Enable calibration</button>
-    <button id="btnDisable" class="big danger">Disable calibration</button>
-    <button id="btnZero" class="big">All servos to ZERO</button>
-    <button id="btnHome" class="big">Go to home pose</button>
-    <button id="btnRefresh">Refresh</button>
-    <span id="modeState" style="margin-left:14px"></span>
-    <div id="status"></div>
-</div>
-
-<table id="legTable">
-    <thead>
-        <tr><th>Servo</th><th>ZERO µs</th><th>Target µs</th><th>Jog</th><th>Target angle</th><th>Reference the pin is at</th><th></th><th>Horn @ZERO (°)</th><th>Home angle / µs</th></tr>
-    </thead>
-    <tbody></tbody>
-</table>
-
-<h3>Geometry JSON</h3>
-<p class="hint">Advanced mode and calibration use the range and ZERO pulses in this JSON, not stock settings. Verify them before saving. Save outside calibration. Twist centring requires a calibrated positional spindle without feedback or continuous rotation.</p>
-<textarea id="geomJson" class="json"></textarea><br>
-<button id="btnLoadGeom">Reload from device</button>
-<button id="btnSaveGeom" class="go">Save geometry to device</button>
-
-<h3>Log</h3>
-<textarea id="log" readonly></textarea>
-
+<nav><a href="/">&larr; Settings</a><a href="#geometry">Geometry</a><a href="#calibration">Calibration</a><a href="#json">JSON</a></nav>
+<header class="row spread"><h1>SR6 live kinematics</h1><span class="badge" id="connection">Connecting…</span></header>
+<div id="network" class="err" role="status"></div>
+<section>
+    <div class="grid metrics">
+        <div class="tile">Geometry<strong id="ready">—</strong></div>
+        <div class="tile">Selected solver<strong id="solver">—</strong></div>
+        <div class="tile">Motion<strong id="motion">—</strong></div>
+        <div class="tile">Frame · A4<strong id="frame">—</strong></div>
+        <div class="tile">Servo range<strong id="range">—</strong></div>
+        <div class="tile">Dead-centre margin<strong id="margin">—</strong></div>
+    </div>
+    <div id="hold" class="warn" role="status"></div>
+    <div class="row space">
+        <label for="frameSelect">Change frame</label>
+        <select id="frameSelect" disabled><option value="" disabled>—</option><option value="global">Global</option><option value="tool">Tool</option></select>
+        <small>Stop streams first. Only available at settled advanced Home, outside calibration.</small>
+    </div>
+    <div id="frameStatus" role="status"></div>
+    <h2>Last accepted target</h2>
+    <p class="hint">Modelled TCP position and pitch / roll targets, not sensor feedback. A dash means no target is available.</p>
+    <div class="grid target">
+        <div class="tile">X · mm<strong id="x">—</strong></div>
+        <div class="tile">Y · mm<strong id="y">—</strong></div>
+        <div class="tile">Z · mm<strong id="z">—</strong></div>
+        <div class="tile">Pitch<strong id="pitch">—</strong></div>
+        <div class="tile">Roll<strong id="roll">—</strong></div>
+    </div>
+</section>
+<section>
+    <h2>Arm outputs</h2>
+    <p class="hint">Commanded pulses and modelled link-pin angles, not measured positions. Limits are per arm.</p>
+    <div id="arms" class="grid"></div>
+</section>
+<section id="geometry">
+    <div class="row spread"><h2>Geometry</h2><button id="btnLoadGeom">Reload from device</button></div>
+    <p class="hint space">Edit here or in <a href="#json">JSON</a>, one at a time. Nothing is sent until you save. Stop streams and exit calibration before saving. Reload discards edits.</p>
+    <fieldset id="editor" disabled>
+        <h3>TCP offset · mm</h3><div id="offset" class="grid"></div>
+        <h3 class="space">Tool tilt · degrees</h3><div id="tilt" class="grid"></div>
+        <h3 class="space">Movement half ranges</h3>
+        <div id="ranges" class="grid ranges"></div>
+        <div class="row space"><label>Dead-centre margin · °<input type="number" id="deadCentre" required min="0" max="45" step="any"></label>
+            <small>0–45°. Zero disables the extra margin.</small></div>
+        <details>
+            <summary>Per-arm pulse and horn limits</summary>
+            <p class="hint">Enter both ends or leave both blank to remove a window. Pulses: 500–2500 µs. Pin angle span: up to 360°. Include ZERO and Home.</p>
+            <div class="grid windows" id="windows"></div>
+        </details>
+    </fieldset>
+    <div class="row space"><button class="go" id="saveFields" disabled>Save geometry to device</button><small id="draft"></small></div>
+    <div id="geometryStatus" role="status"></div>
+</section>
+<section id="calibration">
+    <h2>Raw servo calibration</h2>
+    <div class="warning"><b class="warn">Raw pulses move the arms.</b> Stop all motion streams. Power off before removing the sleeve and disconnecting the links. Keep links disconnected for raw calibration. Clear pinch points before restoring power. Power off again before reconnecting.</div>
+    <details>
+        <summary>How to calibrate the horn pins</summary>
+        <ol>
+            <li>Enable calibration to ramp all six arms to ZERO. Wait for the hardware to settle.</li>
+            <li>Jog one arm until the link pin reaches a known angle. Choose the reference and press <b>Set</b> to save the pin angle at ZERO.</li>
+            <li>Alternatively, measure the pin angle at ZERO, enter it under Horn @ZERO and press <b>Save</b>. This changes the stored geometry.</li>
+            <li>Check neutral with <b>Go to home pose</b>. Verify the selected solver before disabling calibration: stock uses different pitch offsets. On exit the controller clears arm and twist targets and ramps to neutral.</li>
+        </ol>
+        <p class="hint">In the horn swing plane, 0° points parallel to the base plate toward the orifice end, 90° points away from the plate toward the receiver and 180° points away from the orifice end. For pitcher arms use the link pin, not the horn screw-line.</p>
+    </details>
+    <div class="row space">
+        <button id="btnEnable" disabled>Enable calibration</button><button id="btnDisable" class="danger" disabled>Disable calibration</button>
+        <button id="btnZero" disabled>All servos to ZERO</button><button id="btnHome" disabled>Go to home pose</button>
+        <button id="btnRefresh">Refresh</button>
+    </div>
+    <div id="modeState" class="hint"></div>
+    <small>Jog steps are in µs. Use Move for an entered pulse. Set and Save write calibration to the device.</small>
+    <div id="status" role="status"></div>
+    <fieldset id="legTable" class="grid calibration" disabled></fieldset>
+</section>
+<section id="json">
+    <h2>Geometry JSON</h2>
+    <p class="hint">Advanced mode and calibration use the range and ZERO pulses here, not stock settings. Verify before saving. Twist centring requires a calibrated positional spindle without feedback or continuous rotation.</p>
+    <textarea id="geomJson" aria-label="Geometry JSON" rows="12" spellcheck="false" readonly></textarea>
+    <div class="row"><button id="reloadJson">Reload from device</button><button id="btnSaveGeom" class="go" disabled>Save JSON to device</button></div>
+    <div id="jsonStatus" role="status"></div>
+</section>
+<section><h2>Activity log</h2><textarea id="log" aria-label="Activity log" rows="6" readonly></textarea></section>
 <script>
+const $ = id => document.getElementById(id);
 const names = ['LL','LR','UL','UR','PL','PR'];
-const refs = [[90,'90° – straight up from base plate (toward receiver)'],[0,'0° – flat, toward orifice end'],[180,'180° – flat, away from orifice end'],[-90,'-90° – straight down into base'],[45,'45°'],[135,'135°']];
-let state = null;
-let refreshTimer;
-window.addEventListener('unhandledrejection', e => setStatus('Request failed: ' + e.reason, 'err'));
-function log(m) { const l = document.getElementById('log'); l.value += new Date().toLocaleTimeString() + ' ' + m + '\n'; l.scrollTop = l.scrollHeight; }
-function setStatus(m, cls) { const s = document.getElementById('status'); s.textContent = m; s.className = cls || ''; }
-async function api(body) {
-    const r = await fetch('/sr6Calibration', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json();
-    log(JSON.stringify(body) + ' -> ' + (j.ok ? 'ok' : 'FAILED'));
-    render(j);
-    if (!r.ok || !j.ok) {
-        setStatus('Rejected: ' + JSON.stringify(body) + '. Check mode, target, travel and geometry.', 'err');
-        return j;
-    }
-    setStatus('Accepted: ' + body.action, 'ok');
-    if (body.action === 'sethome' || body.action === 'sethornzero') await loadGeom();
-    return j;
+const refs = [[90,'90° – toward receiver'],[0,'0° – toward orifice end'],[180,'180° – away from orifice end'],[-90,'−90° – into base'],[45,'45°'],[135,'135°']];
+const ranges = [['strokeHalfMm','Stroke · mm'],['surgeHalfMm','Surge · mm'],['swayHalfMm','Sway · mm'],
+    ['pitchHalfDeg','Pitch · °'],['rollHalfDeg','Roll · °'],['twistHalfDeg','Twist · ° (signed)']];
+let state, poll, timer, socket, baseline, requestedFrame, dirty = '', busy = false, stale = false;
+function text(id, value, cls) {
+    const node = $(id);
+    if (node.textContent !== value) node.textContent = value;
+    if (cls !== undefined && node.className !== cls) node.className = cls;
 }
-async function refresh() { const r = await fetch('/sr6Calibration'); render(await r.json()); }
+function notify(id, message, cls = '') {
+    text(id, message, cls);
+    if (id === 'geometryStatus') text('jsonStatus', message, cls);
+    const log = $('log');
+    log.value = (log.value + new Date().toLocaleTimeString() + ' ' + message + '\n').slice(-8000);
+    log.scrollTop = log.scrollHeight;
+}
+function number(value, unit = '', decimals = 2) {
+    return Number.isFinite(value) ? +value.toFixed(decimals) + unit : '—';
+}
+function field(id, label, min = -10000, max = 10000, optional = false, step = 'any') {
+    return `<label>${label}<input type="number" id="${id}" min="${min}" max="${max}" step="${step}" ${optional ? '' : 'required'}></label>`;
+}
+for (const group of ['offset','tilt']) {
+    $(group).innerHTML = ['X','Y','Z'].map(axis => field(group + axis, axis)).join('');
+}
+$('ranges').innerHTML = ranges.map(([key,label]) => key === 'twistHalfDeg' ?
+    field(key, label, -360, 360, true) : field(key, label, 0)).join('');
+names.forEach((name,i) => {
+    $('arms').insertAdjacentHTML('beforeend', `<article id="arm${i}" class="arm">
+        <b>${name}</b><small>Pulse · µs</small><small>Pin · °</small>
+        <small>ZERO</small><span id="zeroUs${i}"></span><span id="hornZeroAngleDeg${i}"></span>
+        <small id="home${i}">Home</small><span id="homeUs${i}"></span><span id="homeAngleDeg${i}"></span>
+        <b>Last sent</b><b id="lastUs${i}"></b><b id="lastAngleDeg${i}"></b>
+        <small class="limits" id="limits${i}"></small></article>`);
+    $('windows').insertAdjacentHTML('beforeend', `<article><b>${name}</b>
+        ${field('pMin'+i,'Pulse min · µs',500,2500,true,1)}${field('pMax'+i,'Pulse max · µs',500,2500,true,1)}
+        ${field('hMin'+i,'Horn min · °',-10000,10000,true)}${field('hMax'+i,'Horn max · °',-10000,10000,true)}</article>`);
+    $('legTable').insertAdjacentHTML('beforeend', `<article>
+        <b>${name}</b> <small id="cal${i}"></small>
+        <div class="row"><label>Target · µs<input type="number" id="us${i}" required step="1"></label><button data-action="servo">Move</button></div>
+        <div class="jogs">${[-50,-10,-1,1,10,50].map(d => `<button data-action="jog" data-d="${d}">${d > 0 ? '+' : ''}${d}</button>`).join('')}</div>
+        <div class="row"><label>Pin reference<select id="ref${i}">${refs.map(([v,t]) => `<option value="${v}">${t}</option>`).join('')}</select></label><button data-action="sethome">Set</button></div>
+        <div class="row">${field('hz'+i,'Horn @ZERO · °',-360,360)}<button data-action="sethornzero">Save</button></div>
+        <small id="calLimits${i}"></small><div role="status" id="result${i}"></div></article>`);
+    const card = $('legTable').lastElementChild;
+    card.querySelectorAll('input').forEach(input => input.oninput = () => input.dataset.edited = '1');
+    card.querySelectorAll('button').forEach(button => button.onclick = () => {
+        const action = button.dataset.action;
+        const input = $(action === 'servo' ? 'us'+i : action === 'sethornzero' ? 'hz'+i : 'ref'+i);
+        if (!input.reportValidity()) return;
+        calibration({action, leg:i, value:action === 'jog' ? +button.dataset.d : +input.value});
+    });
+});
+
+function settled(s) {
+    return s && s.ready === true && s.advancedKinematics === true && s.enabled === false &&
+        s.atHome === true && s.ramping === false && !s.holdReason && ['global','tool'].includes(s.frame);
+}
+function controls() {
+    const enabled = state && state.enabled;
+    $('frameSelect').disabled = busy || !settled(state);
+    $('btnEnable').disabled = busy || !state || !state.ready || enabled;
+    $('btnDisable').disabled = busy || !enabled;
+    $('btnZero').disabled = $('btnHome').disabled = busy || !enabled;
+    $('legTable').disabled = busy || !enabled || !state.atTarget;
+    $('btnRefresh').disabled = $('btnLoadGeom').disabled = $('reloadJson').disabled = busy;
+    $('editor').disabled = busy || !baseline || dirty === 'json';
+    $('geomJson').readOnly = busy || dirty === 'fields';
+    const blocked = busy || !state || enabled || stale;
+    $('saveFields').disabled = blocked || dirty !== 'fields';
+    $('btnSaveGeom').disabled = blocked || dirty !== 'json';
+    text('draft', stale ? 'Geometry changed — reload before saving.' : dirty ? `Unsaved ${dirty === 'json' ? 'JSON' : 'geometry'} edits` : '', 'warn');
+}
 function render(s) {
+    if (typeof s.ready !== 'boolean' || typeof s.enabled !== 'boolean' || !Array.isArray(s.legs) ||
+        s.legs.length !== 6 || s.legs.some((l,i) => l.name !== names[i])) throw Error('Unexpected calibration data');
     state = s;
-    clearTimeout(refreshTimer);
-    document.getElementById('modeState').textContent = !s.ready ? 'Invalid geometry: upload a valid file' :
-        (s.enabled ? (s.atTarget ? 'Calibration: target pulses sent, check actual position' : 'Calibration: ramping to target') : 'Calibration off') +
-        (s.advancedKinematics ? ' (advanced selected)' : ' (stock selected)');
-    document.getElementById('btnEnable').disabled = s.enabled || !s.ready;
-    document.getElementById('btnDisable').disabled = !s.enabled;
-    document.getElementById('btnZero').disabled = document.getElementById('btnHome').disabled = !s.enabled;
-    document.getElementById('btnSaveGeom').disabled = s.enabled;
-    if (s.enabled && !s.atTarget) refreshTimer = setTimeout(refresh, 350);
-    const tb = document.querySelector('#legTable tbody'); tb.innerHTML = '';
-    s.legs.forEach((l, i) => {
-        const tr = document.createElement('tr');
-        const [minUs, maxUs] = l.pulseWindowUs || [500, 2500];
-        tr.innerHTML = `<td><b>${l.name}</b></td><td>${l.zeroUs}</td><td><input type="number" value="${l.us}" step="1" min="${minUs}" max="${maxUs}" data-i="${i}" class="us">
-            ${l.pulseWindowUs ? `<br><small>${minUs} to ${maxUs} µs</small>` : ''}</td>
-            <td><button data-i="${i}" data-d="-50">−50</button><button data-i="${i}" data-d="-10">−10</button><button data-i="${i}" data-d="-1">−1</button>
-                <button data-i="${i}" data-d="1">+1</button><button data-i="${i}" data-d="10">+10</button><button data-i="${i}" data-d="50">+50</button></td>
-            <td>${l.hornAngleNowDeg.toFixed(1)}°<br><small>${l.hornWindowDeg ? l.hornWindowDeg.join(' to ') + '°' : 'No body window'}</small></td>
-            <td><select data-i="${i}" class="ref">${refs.map(r => `<option value="${r[0]}">${r[1]}</option>`).join('')}</select></td>
-            <td><button data-i="${i}" class="sethome go">Set</button></td>
-            <td><input type="number" value="${l.hornZeroAngleDeg.toFixed(2)}" step="0.5" data-i="${i}" class="hz"></td>
-            <td class="${l.homeReachable ? 'ok' : 'err'}">${l.homeThetaDeg.toFixed(1)}° / ${l.homeUs} µs${l.homeReachable ? '' : ' UNREACHABLE'}</td>`;
-        tb.appendChild(tr);
+    text('connection', 'Live · ' + new Date().toLocaleTimeString(), 'badge ok');
+    text('network','');
+    text('ready', s.ready ? 'Ready' : 'Not ready', s.ready ? 'ok' : 'err');
+    text('solver', s.advancedKinematics ? 'Advanced' : 'Stock');
+    text('motion', s.enabled ? 'Calibration' : s.holdReason ? 'Held' : s.ramping ? 'Ramping' : s.atHome ? 'At Home' : s.target ? 'Tracking' : '—');
+    text('hold', s.holdReason ? `Held${s.heldLeg ? ' · '+s.heldLeg : ''}: ${s.holdReason}` : '');
+    text('range', number(s.maxServoRangeDeg,'°'));
+    text('margin', number(s.deadCentreMarginDeg,'°'));
+    text('frame', s.frame === 'global' ? 'Global' : s.frame === 'tool' ? 'Tool' : '—');
+    if ($('frameSelect').value !== s.frame) $('frameSelect').value = s.frame || '';
+    if (requestedFrame) {
+        const changed = requestedFrame === s.frame;
+        notify('frameStatus', changed ? 'Frame confirmed by device.' : 'Frame change not confirmed. Check Home and the live A4 value.', changed ? 'ok' : 'warn');
+        requestedFrame = null;
+    }
+    ['x','y','z'].forEach((key,i) => text(key, number(s.target?.tcp?.[i])));
+    for (const key of ['pitch','roll']) text(key, number(s.target?.[key+'Deg'],'°'));
+    text('modeState', !s.enabled ? 'Calibration off' : s.atTarget ? 'Target pulses sent — verify actual position.' : 'Ramping to calibration target…');
+    s.legs.forEach((leg,i) => {
+        for (const key of ['zeroUs','hornZeroAngleDeg','homeUs','homeAngleDeg','lastUs','lastAngleDeg']) text(key+i, number(leg[key]));
+        $('arm'+i).classList.toggle('held', s.heldLeg === leg.name);
+        text('home'+i, leg.homeReachable ? 'Home' : 'Unreachable', leg.homeReachable ? '' : 'err');
+        const [min,max] = leg.pulseWindowUs || [500,2500];
+        const limits = `${min}–${max} µs · ` + (leg.hornWindowDeg ? leg.hornWindowDeg.join(' to ')+'°' : 'No horn window');
+        text('limits'+i, limits);
+        text('calLimits'+i, limits + ` · Home ${number(leg.homeAngleDeg,'°')} / ${number(leg.homeUs,' µs')}`);
+        text('cal'+i, `ZERO ${leg.zeroUs} · Target ${leg.us} µs / ${number(leg.hornAngleNowDeg,'°')}`);
+        $('us'+i).min = min;
+        $('us'+i).max = max;
+        for (const input of [$('us'+i),$('hz'+i)]) {
+            const value = input === $('us'+i) ? leg.us : leg.hornZeroAngleDeg;
+            if (!s.enabled) delete input.dataset.edited;
+            if (!input.dataset.edited && document.activeElement !== input && input.valueAsNumber !== value) input.value = value;
+        }
     });
-    tb.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => api({ action: 'jog', leg: +b.dataset.i, value: +b.dataset.d }));
-    tb.querySelectorAll('button,input,select').forEach(el => el.disabled = !s.enabled || !s.atTarget);
-    tb.querySelectorAll('input.us,input.hz').forEach(inp => inp.onchange = () => {
-        if (!Number.isFinite(inp.valueAsNumber)) return setStatus('Enter a number', 'err');
-        api({ action: inp.classList.contains('us') ? 'servo' : 'sethornzero', leg: +inp.dataset.i, value: inp.valueAsNumber });
+    controls();
+}
+
+async function request(path, body) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+        const options = {cache:'no-store', signal:controller.signal};
+        if (body) Object.assign(options, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+        const response = await fetch(path, options);
+        const result = await response.json();
+        if (!response.ok || result.ok === false) {
+            throw Error(result.msg || `Rejected (${response.status}). Check mode, travel and geometry.`);
+        }
+        return result;
+    } finally { clearTimeout(timeout); }
+}
+// Share an in-flight poll and suspend the timer while a user action is in progress.
+function refresh() {
+    if (poll) return poll;
+    clearTimeout(timer);
+    poll = request('/sr6Calibration').then(render).catch(error => {
+        state = null;
+        text('connection','Offline','badge err');
+        text('network','Live data unavailable — values may be stale. ' + error.message);
+        controls();
+    }).finally(() => {
+        poll = null;
+        if (!busy) timer = setTimeout(refresh,1000);
     });
-    tb.querySelectorAll('button.sethome').forEach(b => b.onclick = () => {
-        const i = +b.dataset.i; const ref = +tb.querySelector(`select.ref[data-i="${i}"]`).value;
-        api({ action: 'sethome', leg: i, value: ref }).then(j => { if (j.ok) setStatus(`${names[i]}: horn @ZERO = ${j.legs[i].hornZeroAngleDeg.toFixed(2)}° saved`, 'ok'); });
+    return poll;
+}
+async function run(id, work) {
+    if (busy) return;
+    busy = true;
+    clearTimeout(timer);
+    controls();
+    try {
+        await poll;
+        await work();
+    } catch (error) {
+        notify(id, error.message, 'err');
+    } finally {
+        busy = false;
+        controls();
+        timer = setTimeout(refresh,1000);
+    }
+}
+function calibration(body) {
+    const {action,leg} = body;
+    const previous = state?.legs[leg];
+    if (action === 'enable' && !confirm('Streams stopped, sleeve removed and links disconnected? Enabling calibration moves all six arms to ZERO.')) return;
+    const save = action === 'sethome' || action === 'sethornzero';
+    if (save && !confirm(`Save ${names[leg]} horn calibration to the device?${dirty ? ' Unsaved geometry edits will need to be reapplied.' : ''}`)) return;
+    const id = leg === undefined ? 'status' : 'result'+leg;
+    run(id, async () => {
+        if (save) {
+            await refresh();
+            const current = state?.legs[leg];
+            if (!current || !previous || current.us !== previous.us || current.hornZeroAngleDeg !== previous.hornZeroAngleDeg) {
+                throw Error('Calibration changed. Recheck the pulse and pin angle before saving.');
+            }
+        }
+        if (!state || (leg !== undefined && !(state.enabled && state.atTarget))) throw Error('Check live calibration status first.');
+        const result = await request('/sr6Calibration', body);
+        if (leg !== undefined) delete $((save ? 'hz' : 'us')+leg).dataset.edited;
+        render(result);
+        notify(id, save ? `Saved ${names[leg]} ZERO: ${number(result.legs[leg].hornZeroAngleDeg,'°')}` : `Accepted: ${action}`, 'ok');
+        if (save) {
+            stale = true;
+            if (dirty) notify('geometryStatus','Calibration changed. Copy edits before reloading geometry.', 'warn');
+            else {
+                try { await loadGeometry(); }
+                catch (error) { notify('geometryStatus','Calibration saved. Reload geometry: ' + error.message,'err'); }
+            }
+        }
     });
 }
-document.getElementById('btnEnable').onclick = () => api({ action: 'enable' });
-document.getElementById('btnDisable').onclick = () => api({ action: 'disable' });
-document.getElementById('btnZero').onclick = () => api({ action: 'zero' });
-document.getElementById('btnHome').onclick = () => api({ action: 'home' });
-document.getElementById('btnRefresh').onclick = refresh;
-async function loadGeom() { const r = await fetch('/sr6Kinematics'); if (!r.ok) return setStatus('Geometry unavailable. Upload valid editor JSON.', 'err'); document.getElementById('geomJson').value = JSON.stringify(await r.json(), null, 1); log('geometry loaded'); }
-document.getElementById('btnLoadGeom').onclick = loadGeom;
-document.getElementById('btnSaveGeom').onclick = async () => {
-    let g; try { g = JSON.parse(document.getElementById('geomJson').value); } catch (e) { return setStatus('Invalid JSON: ' + e.message, 'err'); }
-    const r = await fetch('/sr6Kinematics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(g) });
-    setStatus(r.ok ? 'Geometry saved' : 'Save failed: ' + r.status, r.ok ? 'ok' : 'err'); log('geometry save ' + r.status);
-    refresh();
+for (const action of ['Enable','Disable','Zero','Home']) $('btn'+action).onclick = () => calibration({action:action.toLowerCase()});
+$('btnRefresh').onclick = () => refresh();
+
+// Open lazily on a frame change, then reuse this connection. Never replay commands.
+function openSocket() {
+    if (socket && socket.readyState === WebSocket.OPEN) return socket;
+    socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    const ws = socket;
+    return new Promise((resolve,reject) => {
+        const timeout = setTimeout(() => {
+            reject(Error('Frame socket timed out. Nothing sent.'));
+            ws.close();
+        },4000);
+        ws.onopen = () => { clearTimeout(timeout); resolve(ws); };
+        ws.onclose = () => { clearTimeout(timeout); reject(Error('Frame socket unavailable. Check the connection.')); };
+    });
+}
+window.addEventListener('pagehide', () => { if (socket) socket.close(); });
+$('frameSelect').onchange = event => {
+    const frame = event.target.value;
+    if (!event.isTrusted || !settled(state) || frame === state.frame || !['global','tool'].includes(frame)) return;
+    event.target.value = state.frame;
+    run('frameStatus', async () => {
+        const ws = await openSocket();
+        await refresh();
+        if (document.hidden || !settled(state) || ws.readyState !== WebSocket.OPEN) throw Error('Not sent. Check connection and return to advanced Home.');
+        if (state.frame === frame) return;
+        ws.send(frame === 'global' ? 'A49999\n' : 'A40000\n');
+        requestedFrame = frame;
+        notify('frameStatus','Frame requested. Waiting for live A4…');
+    });
 };
-refresh().then(loadGeom).catch(e => setStatus('Cannot reach device API: ' + e.message, 'err'));
+
+function edit(source) {
+    dirty = source;
+    controls();
+}
+$('editor').oninput = () => edit('fields');
+$('geomJson').oninput = () => edit('json');
+function fillGeometry(g) {
+    if (!g.servo || !g.receiver || !g.tcode || names.some((n,i) => g.legs?.[i]?.name !== n)) throw Error('Unexpected geometry. Check device JSON.');
+    ['X','Y','Z'].forEach((axis,i) => {
+        $('offset'+axis).value = g.receiver.tcpOffset[i];
+        $('tilt'+axis).value = g.receiver.tcpTiltDeg?.[i] ?? 0;
+    });
+    for (const [key] of ranges) $(key).value = g.tcode[key] ?? '';
+    $('deadCentre').value = g.servo.deadCentreMarginDeg ?? state?.deadCentreMarginDeg ?? '';
+    g.legs.forEach((leg,i) => {
+        ['Min','Max'].forEach((end,j) => {
+            $('p'+end+i).value = leg.pulseWindowUs?.[j] ?? '';
+            $('h'+end+i).value = leg.hornWindowDeg?.[j] ?? '';
+        });
+    });
+    $('geomJson').value = JSON.stringify(g,null,2);
+    baseline = JSON.stringify(g);
+    stale = false;
+    dirty = '';
+}
+async function loadGeometry() {
+    fillGeometry(await request('/sr6Kinematics'));
+    notify('geometryStatus','Geometry loaded from device.','ok');
+}
+function reload() {
+    if (!dirty || confirm('Discard unsaved geometry edits and reload from the device?')) run('geometryStatus',loadGeometry);
+}
+$('btnLoadGeom').onclick = $('reloadJson').onclick = reload;
+function readFields() {
+    for (const input of $('editor').querySelectorAll('input')) {
+        if (!input.checkValidity()) {
+            $('windows').parentElement.open = true;
+            input.reportValidity();
+            throw Error('Check the highlighted value.');
+        }
+    }
+    const g = JSON.parse(baseline);
+    g.receiver.tcpOffset = ['X','Y','Z'].map(axis => $('offset'+axis).valueAsNumber);
+    g.receiver.tcpTiltDeg = ['X','Y','Z'].map(axis => $('tilt'+axis).valueAsNumber);
+    g.servo.deadCentreMarginDeg = $('deadCentre').valueAsNumber;
+    for (const [key] of ranges) {
+        if ($(key).value === '') {
+            if (g.tcode.compensateTwist) throw Error('Twist compensation requires a signed twist range.');
+            delete g.tcode[key];
+        } else g.tcode[key] = $(key).valueAsNumber;
+    }
+    if (g.tcode.twistHalfDeg === 0) throw Error('Twist half range must be non-zero.');
+    g.legs.forEach((leg,i) => {
+        for (const [prefix,key] of [['p','pulseWindowUs'],['h','hornWindowDeg']]) {
+            const low = $(prefix+'Min'+i), high = $(prefix+'Max'+i);
+            if (!low.value && !high.value) delete leg[key];
+            else {
+                const a = low.valueAsNumber, b = high.valueAsNumber;
+                if (!(a < b) || (prefix === 'h' && b-a > 360)) {
+                    $('windows').parentElement.open = true;
+                    throw Error(`${leg.name}: check both ${prefix === 'p' ? 'pulse' : 'horn'} limits and their order.`);
+                }
+                leg[key] = [a,b];
+            }
+        }
+    });
+    return g;
+}
+function saveGeometry(source) {
+    if (dirty !== source || busy || stale || !state || state.enabled) return;
+    let g;
+    try {
+        g = source === 'fields' ? readFields() : JSON.parse($('geomJson').value);
+        if (!g || !g.servo || !Array.isArray(g.legs) || g.legs.length !== 6) throw Error('Expected a complete geometry object with servo settings and six legs.');
+    } catch (error) { return notify('geometryStatus',error.message,'err'); }
+    if (JSON.stringify(g) === baseline) {
+        dirty = '';
+        controls();
+        return notify('geometryStatus','No changes to save.');
+    }
+    if (!confirm(`Replace the device geometry with these ${source === 'fields' ? 'settings' : 'JSON values'}? Stop all streams first. Changes affect servo targets.`)) return;
+    run('geometryStatus',async () => {
+        await refresh();
+        if (!state || state.enabled) throw Error('Cannot save. Check connection and exit calibration.');
+        // Never write an editor snapshot over more recent horn calibration or another tab's edits.
+        if (state.ready ? JSON.stringify(await request('/sr6Kinematics')) !== baseline : !!baseline) {
+            stale = true;
+            throw Error('Device geometry changed. Copy edits and reload before saving.');
+        }
+        await request('/sr6Kinematics',g);
+        stale = true;
+        try { await loadGeometry(); }
+        catch (error) { throw Error('Saved, but could not reload. Reload before editing: ' + error.message); }
+        notify('geometryStatus','Geometry saved and reloaded.','ok');
+        await refresh();
+    });
+}
+$('saveFields').onclick = () => saveGeometry('fields');
+$('btnSaveGeom').onclick = () => saveGeometry('json');
+run('geometryStatus',async () => {
+    await refresh();
+    if (state?.ready) await loadGeometry();
+    else notify('geometryStatus','No geometry loaded. Reload or paste complete JSON if geometry is invalid.','warn');
+});
 </script>
 </body>
 </html>

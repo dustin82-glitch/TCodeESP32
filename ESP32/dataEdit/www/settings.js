@@ -731,7 +731,6 @@ function logError(message) {
 
 /// Must add new line
 function logRaw(message) {
-    message = message.split('\n').filter(line => !SR6Comparison.consume(line, 'device')).join('\n');
     if(loggingTextElement) {
         loggingTextElement.value += message;
         if(!debugAutoScrollDisabled)
@@ -1355,7 +1354,8 @@ function setUserSettings()
 	document.getElementById("inverseValve").checked = userSettings["inverseValve"];
 	document.getElementById("valveServo90Degrees").checked = userSettings["valveServo90Degrees"];
 	document.getElementById("inverseStroke").checked = userSettings["inverseStroke"];
-	document.getElementById("sr6AdvancedKinematics").checked = userSettings["sr6AdvancedKinematics"];
+    document.getElementById("sr6AdvancedKinematics").checked = userSettings.sr6AdvancedKinematics;
+    showSr6Solver();
 	document.getElementById("inversePitch").checked = userSettings["inversePitch"];
 	document.getElementById("inverseTwist").checked = userSettings["inverseTwist"];
     
@@ -1752,9 +1752,13 @@ function getTCodeValue(channelName, value, tcodeModifierType, modifierValue) {
 function sendDeviceHome() {
     channelSliderList.forEach(x => x.value = x.channelModel.isSwitch ? 0 : 50);
     var availibleChannels = getChannelMap();
+    const advanced = isSR6() && systemSettings.TCodeVersion === TCodeVersion.V4 && userSettings.sr6AdvancedKinematics;
     var tcode = "";
     availibleChannels.forEach((element, index, array) => {
-        tcode += getSliderTCode(element.name, element.isSwitch ? 0 : 50, false, 1000, false);
+        // The 0..99 slider's 50 tick encodes 5050. IK neutral is exactly 5000.
+        tcode += advanced && /^[LR][0-2]$/.test(element.name)
+            ? getTCodeValue(element.name, 5000, TCodeModifierType.INTERVAL, 1000)
+            : getSliderTCode(element.name, element.isSwitch ? 0 : 50, false, 1000, false);
         if (index !== array.length - 1){ 
             tcode += " ";
         }
@@ -2257,9 +2261,23 @@ function setInverseStroke() {
     userSettings["inverseStroke"] = document.getElementById('inverseStroke').checked;
 	updateUserSettings();
 }
+function showSr6Solver() {
+    document.getElementById('sr6Panel').classList.toggle('hidden', !isSR6() || systemSettings.TCodeVersion !== TCodeVersion.V4);
+    document.getElementById('sr6SolverState').textContent = userSettings.sr6AdvancedKinematics
+        ? 'Advanced IK selected · All home sends 5000 on L0–L2 and R0–R2.'
+        : 'Stock planar solver selected.';
+}
 function setSr6AdvancedKinematics() {
-    userSettings["sr6AdvancedKinematics"] = document.getElementById('sr6AdvancedKinematics').checked;
-	updateUserSettings();
+    const box = document.getElementById('sr6AdvancedKinematics');
+    if (!confirm('Changing the solver can move every arm to a different home. Stop streams and clear the mechanism first. Continue?')) {
+        box.checked = userSettings.sr6AdvancedKinematics;
+        return;
+    }
+    userSettings.sr6AdvancedKinematics = box.checked;
+    postCommonSettings(0, () => {
+        showSr6Solver();
+        showInfoSuccess("Settings saved!");
+    });
 }
 function setInversePitch() {
     userSettings["inversePitch"] = document.getElementById('inversePitch').checked;

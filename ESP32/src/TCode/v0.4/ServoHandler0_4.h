@@ -340,8 +340,14 @@ private:
         bool advanced = m_settingsFactory->getSr6AdvancedKinematics();
         bool calibration = SettingsHandler::sr6CalibrationMode;
         const auto& k = SettingsHandler::sr6Kinematics;
+        auto& motion = SettingsHandler::sr6Motion;
+        motion.global = m_sr6Frame.getPosition() == 9999;
+        motion.hold = {};
+        motion.ramping = false;
+        if (calibration || !advanced) motion.hasTarget = false;
         bool coupled = advanced && k.compensateTwist;
         if (m_sr6StopGeneration != m_tcode->stopGeneration()) {
+            motion.hold = {"DSTOP"};
             m_sr6StopGeneration = m_tcode->stopGeneration();
             m_sr6Stopped = true;
             if (calibration && m_sr6Output.initialized) {
@@ -350,8 +356,12 @@ private:
             }
             return -2;
         }
-        if (SettingsHandler::getMotionPaused()) return -2;
+        if (SettingsHandler::getMotionPaused()) {
+            motion.hold = {"Motion paused"};
+            return -2;
+        }
         if (m_sr6Stopped) {
+            motion.hold = {"DSTOP"};
             if (calibration) {
                 if (SettingsHandler::sr6AtTarget) return -2;
             } else if (stroke->stopped() && surge->stopped() && sway->stopped() &&
@@ -364,6 +374,7 @@ private:
                 return -2;
             }
             m_sr6Stopped = false;
+            motion.hold = {};
         }
         if (!calibration && (SettingsHandler::sr6ResetMotion || advanced != m_sr6Advanced)) {
             // Reset buffered commands and live interpolation, not just the instantaneous position.
@@ -376,7 +387,8 @@ private:
         }
         surgeTCode = channelRead(TCODE_CHANNEL_SURGE, surge);
         swayTCode = channelRead(TCODE_CHANNEL_SWAY, sway);
-        const bool global = advanced && m_sr6Frame.getPosition() == 9999;
+        const bool global = advanced && motion.global;
+        SR6Command cmd{};
         int us[7] = {};
         bool holdTwist = twistStopped() && !calibration && !m_sr6Transition;
         int r0 = calibration || m_sr6Transition ? TCODE_MID :
@@ -388,14 +400,16 @@ private:
             for (int i = 0; i < SR6_LEG_COUNT; i++) us[i] = SettingsHandler::sr6CalibrationUs[i];
         } else if (advanced) {
             if (coupled && !positionalTwist()) {
+                motion.hold = {"Twist requires positional servo"};
                 warnSR6("Twist compensation requires a positional twist servo without feedback");
                 return -2;
             }
-            SR6Command cmd = m_sr6Transition ? SR6Command{} :
+            cmd = m_sr6Transition ? SR6Command{} :
                 k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
                     m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch(), r0);
             cmd.global = global;
-            if (!k.solvePulses(cmd, us)) {
+            if (!k.solvePulses(cmd, us, &motion.hold)) {
+                if (!coupled) motion.target.twistDeg = cmd.twistDeg;
                 warnSR6("Pose outside reach, travel or arm window; holding all six arms");
                 return coupled || holdTwist ? -2 : r0;
             }
@@ -404,6 +418,7 @@ private:
             executeSR6Stock(strokeTcode, rollTcode, pitchTcode, us);
         }
         if (!k.windowsAllow(us)) {
+            motion.hold = {"Arm window"};
             warnSR6("Target outside configured arm window; holding all six arms");
             return -2;
         }
@@ -412,6 +427,11 @@ private:
         bool reached = m_sr6Output.advance(us, millis(), calibration || transition || global != m_sr6Global);
         writeSR6Servos(m_sr6Output.us);
         memcpy(SettingsHandler::sr6LastUs, m_sr6Output.us, sizeof(SettingsHandler::sr6LastUs));
+        motion.ramping = !reached;
+        if (advanced && !calibration) {
+            motion.target = cmd;
+            motion.hasTarget = true;
+        }
         if (calibration) SettingsHandler::sr6AtTarget = reached;
         else if (reached) {
             m_sr6Transition = false;

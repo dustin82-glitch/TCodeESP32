@@ -495,6 +495,9 @@ private:
 		if(leg) { *leg++ = 0; number = strchr(leg, ':'); if(number) *number++ = 0; }
 		return SR6Calibration::command(action, leg, number);
 	}};
+    const CommandValue<const char*> SR6_GEO{{"SR6 geometry", "#sr6-geo", "Read #sr6-geo:get or save #sr6-geo:<field>:<compact JSON value> at advanced Home", SaveRequired::NO, RestartRequired::NO, SettingType::String}, [](const char* value) -> bool {
+		return SR6Calibration::geometry(value);
+	}};
     const CommandValue<const char*> SETTING{{"Setting", "#setting", "Modify a setting ex. #setting:<name>:<value>", SaveRequired::YES, RestartRequired::NO, SettingType::String}, [this](const char* value) -> bool {	
 		CommandValuePair valuePair;
 		if(!getCommandValue(value, valuePair)) 
@@ -601,9 +604,10 @@ private:
 		MOTION_HOME_SPEED
     };
 
-    CommandValue<const char*> commandCharValues[9] = {
+    CommandValue<const char*> commandCharValues[10] = {
         WIFI_SSID,
         SR6_CAL,
+        SR6_GEO,
         WIFI_PASS,
         ADD_LOG_INCLUDE,
         REMOVE_LOG_INCLUDE,
@@ -693,7 +697,7 @@ private:
 	}
 
 	struct  CommandValuePair {
-		const char* command;
+		char command[MAX_COMMAND];
 		const char* value;
 	};
 
@@ -705,20 +709,19 @@ private:
 				xSemaphoreGive(xMutex);
 				return false;
 			}
-			const char* commandAlone = substr(in, 0, indexofDelim);
-			if(!strlen(commandAlone)) {
-				LogHandler::error(_TAG, "Invalid command format: '%s' missing command, correct format is #<command>:<value>", in);
+			if(!indexofDelim || indexofDelim >= MAX_COMMAND) {
+				LogHandler::error(_TAG, "Missing or oversized command, correct format is #<command>:<value>");
 				xSemaphoreGive(xMutex);
 				return false;
 			}
-			valuePair.command = commandAlone;
-			const char* valueAlone = substr(in, indexofDelim +1, strlen(in));
-			if(!strlen(valueAlone)) {
+			memcpy(valuePair.command, in, indexofDelim);
+			valuePair.command[indexofDelim] = 0;
+			valuePair.value = in + indexofDelim + 1;
+			if(!*valuePair.value) {
 				LogHandler::error(_TAG, "Invalid command format: '%s' missing value, correct format is #<command>:<value>", in);
 				xSemaphoreGive(xMutex);
 				return false;
 			}
-			valuePair.value = valueAlone;
 			return true;
 	}
 

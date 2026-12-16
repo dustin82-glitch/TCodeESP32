@@ -117,7 +117,7 @@ protected:
             escape_json(commandEscaped, command, commandLen);
             jsonLen = snprintf(buf, len, "{\"command\":\"%s\"}", commandEscaped);
         } 
-        else if(strpbrk(message, "{") != nullptr) 
+        else if(strcmp(command, "log") && strpbrk(message, "{") != nullptr)
         {
             jsonLen = snprintf(buf, len, "{\"command\":\"%s\",\"message\":%s}", command, message);
         }

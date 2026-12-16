@@ -57,7 +57,27 @@ class WebHandler : public HTTPBase {
             LogHandler::debug(_TAG, "Finished webSocket");
             m_settingsFactory = SettingsFactory::getInstance();
             LogHandler::debug(_TAG, "Setting up endpoints");
-            
+#if defined(SR6_BUNDLED_UI) && defined(MOTOR_TYPE_SERVO)
+            // Keep the IK controls in step with application-only updates, without overwriting LittleFS settings.
+            extern const uint8_t indexStart[] asm("_binary_data_www_index_min_html_gz_start");
+            extern const uint8_t indexEnd[] asm("_binary_data_www_index_min_html_gz_end");
+            extern const uint8_t jsStart[] asm("_binary_data_www_settings_min_js_gz_start");
+            extern const uint8_t jsEnd[] asm("_binary_data_www_settings_min_js_gz_end");
+            extern const uint8_t sr6Start[] asm("_binary_data_www_sr6_calibration_min_html_gz_start");
+            extern const uint8_t sr6End[] asm("_binary_data_www_sr6_calibration_min_html_gz_end");
+            auto bundled = [this](const char* path, const char* type, const uint8_t* start, const uint8_t* end) {
+                server->on(path, HTTP_GET, [=](AsyncWebServerRequest* request) {
+                    auto response = request->beginResponse(200, type, start, end - start);
+                    response->addHeader("Content-Encoding", "gzip");
+                    response->addHeader("Cache-Control", "no-cache");
+                    request->send(response);
+                });
+            };
+            bundled("/", "text/html", indexStart, indexEnd);
+            bundled("/index-min.html", "text/html", indexStart, indexEnd);
+            bundled("/settings-min.js", "application/javascript", jsStart, jsEnd);
+            bundled("/sr6-calibration-min.html", "text/html", sr6Start, sr6End);
+#endif
 
             server->on("/systemSettings", HTTP_GET, [this](AsyncWebServerRequest *request)
             {

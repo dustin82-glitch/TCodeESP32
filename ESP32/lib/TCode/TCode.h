@@ -110,8 +110,9 @@ private:
     uint32_t _stopGeneration = 0;
 
     // Parser buffer
-    char _cmdBuffer[48] = {0};
+    char _cmdBuffer[192] = {0};
     uint8_t _cmdLen = 0;
+    bool _cmdOverflow = false;
 
     // Simple output buffer for D responses
     char _outputBuffer[64] = {0};

@@ -37,6 +37,58 @@ namespace SR6Json {
         }
     }
 
+    inline void writeVec(JsonArray v, const SR6Vec3& in) {
+        v.add(in.x); v.add(in.y); v.add(in.z);
+    }
+
+    inline void encode(JsonObject doc, const SR6KinematicsSettings& k) {
+        doc["version"] = k.deadCentreMarginDeg > 0 ? 2 : 1;
+        doc["units"] = "mm";
+        doc["servo"]["maxServoRangeDeg"] = k.maxServoRangeDeg;
+        for (int zero : k.zeroUs) doc["servo"]["zeroUs"].add(zero);
+        doc["servo"]["deadCentreMarginDeg"] = k.deadCentreMarginDeg;
+        JsonObject frame = doc["frame"].to<JsonObject>();
+        writeVec(frame["strokeDir"].to<JsonArray>(), k.strokeDir);
+        writeVec(frame["upDir"].to<JsonArray>(), k.upDir);
+        writeVec(frame["surgeDir"].to<JsonArray>(), k.surgeDir);
+        writeVec(frame["swayDir"].to<JsonArray>(), k.swayDir);
+        writeVec(frame["pitchAxis"].to<JsonArray>(), k.pitchAxis);
+        writeVec(frame["rollAxis"].to<JsonArray>(), k.rollAxis);
+        JsonObject receiver = doc["receiver"].to<JsonObject>();
+        writeVec(receiver["homePosition"].to<JsonArray>(), k.homePosition);
+        JsonObject axes = receiver["axes"].to<JsonObject>();
+        writeVec(axes["x"].to<JsonArray>(), k.recvX);
+        writeVec(axes["y"].to<JsonArray>(), k.recvY);
+        writeVec(axes["z"].to<JsonArray>(), k.recvZ);
+        writeVec(receiver["tcpOffset"].to<JsonArray>(), k.tcpOffset);
+        writeVec(receiver["tcpTiltDeg"].to<JsonArray>(), k.tcpTiltDeg);
+        JsonObject tcode = doc["tcode"].to<JsonObject>();
+        tcode["strokeHalfMm"] = k.strokeHalfMm;
+        tcode["surgeHalfMm"] = k.surgeHalfMm;
+        tcode["swayHalfMm"] = k.swayHalfMm;
+        tcode["rollHalfDeg"] = k.rollHalfDeg;
+        tcode["pitchHalfDeg"] = k.pitchHalfDeg;
+        tcode["twistHalfDeg"] = k.twistHalfDeg;
+        tcode["compensateTwist"] = k.compensateTwist;
+        tcode["rotationCenter"] = k.rotateAboutPivot ? "pivot" : "tcp";
+        JsonArray legs = doc["legs"].to<JsonArray>();
+        for (int i = 0; i < SR6_LEG_COUNT; i++) {
+            const SR6Leg& l = k.legs[i];
+            JsonObject leg = legs.add<JsonObject>();
+            leg["name"] = names[i];
+            writeVec(leg["servo"].to<JsonArray>(), l.servo);
+            writeVec(leg["axis"].to<JsonArray>(), l.axis);
+            leg["hornRadius"] = l.hornRadius;
+            leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
+            if (l.hasPulseWindow) doc["version"] = 2;
+            writeWindows(leg, l);
+            leg["linkLength"] = l.linkLength;
+            writeVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
+            leg["pulseSign"] = (int)l.pulseSign;
+            leg["homeTheta"] = l.homeTheta;
+        }
+    }
+
     // Decode only into a private candidate. Old files inherit device pulse settings.
     inline bool decode(JsonObjectConst json, SR6KinematicsSettings& k) {
         using namespace SR6Math;

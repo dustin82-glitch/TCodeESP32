@@ -83,6 +83,7 @@ public:
     static inline bool sr6ResetMotion = false;
     static inline bool sr6AtTarget = false;
     static inline int sr6LastUs[SR6_LEG_COUNT] = {};
+    static inline SR6MotionStatus sr6Motion;
     
     // static bool staticIP;
     static char currentIP[IP_ADDRESS_LEN];
@@ -677,10 +678,6 @@ public:
         return true;
     }
 
-    static void sr6WriteVec(JsonArray v, const SR6Vec3& in) {
-        v.add(in.x); v.add(in.y); v.add(in.z);
-    }
-
     static bool loadSR6Kinematics() {
         SR6KinematicsSettings k;
         auto f = m_settingsFactory;
@@ -726,51 +723,7 @@ public:
                 return false;
             }
             JsonDocument doc;
-            doc["version"] = k.deadCentreMarginDeg > 0 ? 2 : 1;
-            doc["units"] = "mm";
-            doc["servo"]["maxServoRangeDeg"] = k.maxServoRangeDeg;
-            for (int zero : k.zeroUs) doc["servo"]["zeroUs"].add(zero);
-            doc["servo"]["deadCentreMarginDeg"] = k.deadCentreMarginDeg;
-            JsonObject frame = doc["frame"].to<JsonObject>();
-            sr6WriteVec(frame["strokeDir"].to<JsonArray>(), k.strokeDir);
-            sr6WriteVec(frame["upDir"].to<JsonArray>(), k.upDir);
-            sr6WriteVec(frame["surgeDir"].to<JsonArray>(), k.surgeDir);
-            sr6WriteVec(frame["swayDir"].to<JsonArray>(), k.swayDir);
-            sr6WriteVec(frame["pitchAxis"].to<JsonArray>(), k.pitchAxis);
-            sr6WriteVec(frame["rollAxis"].to<JsonArray>(), k.rollAxis);
-            JsonObject receiver = doc["receiver"].to<JsonObject>();
-            sr6WriteVec(receiver["homePosition"].to<JsonArray>(), k.homePosition);
-            JsonObject axes = receiver["axes"].to<JsonObject>();
-            sr6WriteVec(axes["x"].to<JsonArray>(), k.recvX);
-            sr6WriteVec(axes["y"].to<JsonArray>(), k.recvY);
-            sr6WriteVec(axes["z"].to<JsonArray>(), k.recvZ);
-            sr6WriteVec(receiver["tcpOffset"].to<JsonArray>(), k.tcpOffset);
-            sr6WriteVec(receiver["tcpTiltDeg"].to<JsonArray>(), k.tcpTiltDeg);
-            JsonObject tcode = doc["tcode"].to<JsonObject>();
-            tcode["strokeHalfMm"] = k.strokeHalfMm;
-            tcode["surgeHalfMm"] = k.surgeHalfMm;
-            tcode["swayHalfMm"] = k.swayHalfMm;
-            tcode["rollHalfDeg"] = k.rollHalfDeg;
-            tcode["pitchHalfDeg"] = k.pitchHalfDeg;
-            tcode["twistHalfDeg"] = k.twistHalfDeg;
-            tcode["compensateTwist"] = k.compensateTwist;
-            tcode["rotationCenter"] = k.rotateAboutPivot ? "pivot" : "tcp";
-            JsonArray legs = doc["legs"].to<JsonArray>();
-            for(int i = 0; i < SR6_LEG_COUNT; i++) {
-                const SR6Leg& l = k.legs[i];
-                JsonObject leg = legs.add<JsonObject>();
-                leg["name"] = SR6Json::names[i];
-                sr6WriteVec(leg["servo"].to<JsonArray>(), l.servo);
-                sr6WriteVec(leg["axis"].to<JsonArray>(), l.axis);
-                leg["hornRadius"] = l.hornRadius;
-                leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
-                if (l.hasPulseWindow) doc["version"] = 2;
-                SR6Json::writeWindows(leg, l);
-                leg["linkLength"] = l.linkLength;
-                sr6WriteVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
-                leg["pulseSign"] = (int)l.pulseSign;
-                leg["homeTheta"] = l.homeTheta;
-            }
+            SR6Json::encode(doc.to<JsonObject>(), k);
             const char* tmp = SR6_KINEMATICS_SETTINGS_PATH ".tmp";
             File file = LittleFS.open(tmp, FILE_WRITE);
             bool written = file && !doc.overflowed() && serializeJson(doc, file) == measureJson(doc);
@@ -784,6 +737,7 @@ public:
             }
             sr6Kinematics = k;
             sr6Ready = true;
+            sr6Motion.hasTarget = false;
             sr6ResetMotion = true;
             return true;
     }

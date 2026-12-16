@@ -22,6 +22,11 @@ node minify.js
 
 Note: This may partially overwrite the data directory.
 
+The `esp32doit-devkit-v1` servo build embeds the compressed main page, settings
+script and SR6 dashboard in the application. After `node minify.js`, rebuild
+and upload the application, **not** the filesystem, to update these controls
+without replacing saved settings or calibration. Other assets still use LittleFS.
+
 ### SR6 full 3D inverse kinematics
 
 T-Code v0.4 SR6 servo mode has two solvers, selected by the **SR6 advanced kinematics**
@@ -49,6 +54,57 @@ enables advanced IK nor releases DSTOP. Switch at neutral: existing axis values
 are reinterpreted and the arms slew toward the new target at up to 1 µs/ms.
 With TCP rotation centre selected, pitch and roll rotate around the translated
 tip in global mode. Spindle compensation is a separate option.
+
+**All home** in advanced SR6 v0.4 sends the following six motion channels
+instead of converting the centre slider tick to 5050. It does not change A4.
+Stock and other device modes keep their existing slider behaviour.
+
+```text
+L05000I1000 L15000I1000 L25000I1000 R05000I1000 R15000I1000 R25000I1000
+```
+
+The [live dashboard](./dataEdit/www/sr6-calibration.html) is served at
+`/sr6-calibration-min.html`. It reports the selected solver and frame, last
+accepted modelled TCP target, commanded arm pulses, limits and the reason
+for a hold. `atHome` means advanced neutral has settled with no hold or
+pending reset; `atTarget` refers only to raw calibration. `lastUs` is the
+last output after slew limiting, not the calibration target `us` or measured
+position. The frame selector sends A4 only on request at settled advanced Home.
+
+### Reading and editing SR6 geometry over T-Code v0.4
+
+Use one command per line on the serial link (115200 baud) or in the web
+terminal. The two read commands return one JSON line each. Wait for the
+reply before sending the next command.
+
+```text
+#sr6-cal:status
+#sr6-geo:get
+```
+
+To save one field, use `#sr6-geo:<field>:<compact JSON value>` without spaces
+(maximum 191 bytes before newline). Stop streams, disconnect servo power,
+exit calibration and wait for `atHome:true` first. Each successful write
+validates and replaces the entire model, prints `SR6 geometry saved: <field>`
+and requests a neutral handoff. Check status and read the model back before
+restoring power. No `$save` is needed. Examples of syntax, **not presets**:
+
+```text
+#sr6-geo:tcpOffset:[0,0,60.13]
+#sr6-geo:tcpTiltDeg:[180,0,0]
+#sr6-geo:strokeHalfMm:60
+#sr6-geo:rotationCenter:"tcp"
+#sr6-geo:deadCentreMarginDeg:10
+#sr6-geo:PL.pulseWindowUs:[1200,1800]
+```
+
+Use the field names returned by `#sr6-geo:get` from `servo`, `tcode` or
+`receiver` (except `axes`). Prefix a leg field with its name, such as
+`PL.hornZeroAngleDeg`. Use `null` to remove an optional `pulseWindowUs` or
+`hornWindowDeg`. To change all six horn references in **one** write, use
+`hornZeroAngleDeg` with a six-number array in LL, LR, UL, UR, PL, PR order.
+The values are pin angles in degrees at ZERO, not pulse offsets. Use the
+complete geometry upload for frame changes or recovery from an invalid model.
 
 Geometry lives in `/sr6Kinematics.json` (`GET/POST /sr6Kinematics`) and is authored
 with the desktop editor in the repository: `tools/sr6-editor` (`node build.mjs`
@@ -117,7 +173,7 @@ pulse, so calibrate once: **SR6 kinematics calibration** page
 
 HTTP equivalent: `GET /sr6Calibration` (state) and
 `POST /sr6Calibration {"action":"jog","leg":"PL","value":10}`.
-Only enable, disable and status work outside calibration. Wait for `atTarget`
+Of the `#sr6-cal` commands, only enable, disable and status work outside calibration. Wait for `atTarget`
 and physical settling before recording an angle. This flag indicates commanded
 pulses, not measured position. Keep links disconnected when jogging individual
 arms. Stock and advanced modes have different pitch offsets at neutral.

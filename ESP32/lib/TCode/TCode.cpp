@@ -140,14 +140,18 @@ void TCode::byteInput(uint8_t byte) {
     if (byte == ' ' || byte == '\n' || byte == '\r') {
         if (_cmdLen > 0) {
             _cmdBuffer[_cmdLen] = '\0';
-            processCommand(_cmdBuffer);
+            if (_cmdOverflow) respond("T-Code command too long\r\n");
+            else processCommand(_cmdBuffer);
+            _cmdOverflow = false;
             _cmdLen = 0;
         }
         if (byte == '\n' || byte == '\r') {
             executeAll();
         }
-    } else if (_cmdLen < 47) {
+    } else if (_cmdLen < sizeof(_cmdBuffer) - 1) {
         _cmdBuffer[_cmdLen++] = (char)byte;
+    } else {
+        _cmdOverflow = true;
     }
 }
 
