@@ -243,9 +243,9 @@ struct SR6KinematicsSettings
         setLeg(1, {  lowerX, 30, zs }, {  1, 0, 0 }, 50, 180, 175, { -lowerX, 0, 0 }, -1);
         setLeg(2, { -upperX, 0, zs }, { -1, 0, 0 }, 50, 0, 175, { upperX, 0, 0 }, -1);
         setLeg(3, {  upperX, 0, zs }, {  1, 0, 0 }, 50, 0, 175, { -upperX, 0, 0 }, -1);
-        // Pitch pins installed 11.09 deg above flat so that ZERO pulse = neutral pose (no 82 us offset as in stock)
-        setLeg(4, { -pitchHornX, -30, zs }, {  1, 0, 0 }, 75, 11.09f, 185, {  pitchJointX, -14.24f, 53.13f }, -1);
-        setLeg(5, {  pitchHornX, -30, zs }, { -1, 0, 0 }, 75, 11.09f, 185, { -pitchJointX, -14.24f, 53.13f }, -1);
+        // Pitch pins installed 19.26 deg above flat to suit the 175 mm top links at neutral.
+        setLeg(4, { -pitchHornX, -30, zs }, {  1, 0, 0 }, 75, 19.26f, 175, {  pitchJointX, -14.24f, 53.13f }, -1);
+        setLeg(5, {  pitchHornX, -30, zs }, { -1, 0, 0 }, 75, 19.26f, 175, { -pitchJointX, -14.24f, 53.13f }, -1);
         finalize();
     }
 
