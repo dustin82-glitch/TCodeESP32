@@ -173,6 +173,14 @@ struct SR6MotionStatus {
     bool hasTarget = false;
     bool global = false;
     bool ramping = false;
+    bool followLinePlanned = false;
+    bool followLineAdmitted = false;
+    bool followLineLimited = false;
+    const char* followLineHold = nullptr;
+    float followLineOffsetScale = 1.0f;
+    float followLineAngleScale = 1.0f;
+    float followLineLengthScale = 1.0f;
+    float followLineU = 0.0f;
 };
 
 struct SR6Solution {
@@ -203,6 +211,9 @@ struct SR6KinematicsSettings
     float twistHalfDeg = 90;
     bool compensateTwist = false;
     bool rotateAboutPivot;      // false = rotate about the TCP (orifice)
+    bool followLineEnabled = false;
+    SR6Vec3 followLineBaseMm = {0, 0, 0};
+    float followLineLengthMm = 0;
     SR6Leg legs[SR6_LEG_COUNT];
     // Keep-out (geometry v3 "collision"): every probe is tested against every zone in a different frame.
     // Zones are world or receiver boxes, probes receiver or link boxes; margins are built into the zones.
@@ -234,6 +245,9 @@ struct SR6KinematicsSettings
         strokeHalfMm = 60.0f; surgeHalfMm = 30.0f; swayHalfMm = 30.0f;
         rollHalfDeg = 26.6f; pitchHalfDeg = 25.0f;
         rotateAboutPivot = false;
+        followLineEnabled = false;
+        followLineBaseMm = {0, 0, 0};
+        followLineLengthMm = 0;
         keepOutMarginMm = 0;
         zoneCount = probeCount = 0;
         // Links attach outside the 140 mm wide receiver body: lower link inner (72), upper outer (76).
@@ -557,7 +571,7 @@ struct SR6Output {
     uint32_t last = 0;
     bool initialized = false;
 
-    bool advance(const int target[7], uint32_t now, bool slow) {
+    bool preview(const int target[7], uint32_t now, bool slow, int next[7]) const {
         uint32_t dt = now - last;
         int span = 0;
         for (int i = 0; i < 7; ++i) {
@@ -567,7 +581,14 @@ struct SR6Output {
         int step = (dt > 10 ? 10 : dt) * (slow ? 1 : 4);
         bool reached = !initialized || span <= step;
         for (int i = 0; i < 7; ++i)
-            us[i] = !initialized || span <= step ? target[i] : us[i] + (int)lroundf((target[i]-us[i]) * (float)step / span);
+            next[i] = !initialized || span <= step ? target[i] : us[i] + (int)lroundf((target[i]-us[i]) * (float)step / span);
+        return reached;
+    }
+
+    bool advance(const int target[7], uint32_t now, bool slow) {
+        int next[7];
+        bool reached = preview(target, now, slow, next);
+        for (int i = 0; i < 7; ++i) us[i] = next[i];
         last = now;
         initialized = true;
         return reached;

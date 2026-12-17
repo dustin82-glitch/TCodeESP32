@@ -2,6 +2,7 @@
 #include <string.h>
 #include <ArduinoJson.h>
 #include "sr6Kinematics.h"
+#include "sr6FollowLine.h"
 
 namespace SR6Json {
     static const char* const names[] = {"LL","LR","UL","UR","PL","PR"};
@@ -82,7 +83,7 @@ namespace SR6Json {
 
     inline void encode(JsonObject doc, const SR6KinematicsSettings& k) {
         const bool keepOut = k.zoneCount || k.probeCount;
-        doc["version"] = keepOut ? 3 : k.deadCentreMarginDeg > 0 ? 2 : 1;
+        doc["version"] = 4;
         doc["units"] = "mm";
         doc["servo"]["maxServoRangeDeg"] = k.maxServoRangeDeg;
         for (int zero : k.zeroUs) doc["servo"]["zeroUs"].add(zero);
@@ -111,6 +112,10 @@ namespace SR6Json {
         tcode["twistHalfDeg"] = k.twistHalfDeg;
         tcode["compensateTwist"] = k.compensateTwist;
         tcode["rotationCenter"] = k.rotateAboutPivot ? "pivot" : "tcp";
+        JsonObject followLine = doc["followLine"].to<JsonObject>();
+        followLine["enabled"] = k.followLineEnabled;
+        writeVec(followLine["baseMm"].to<JsonArray>(), k.followLineBaseMm);
+        followLine["lengthMm"] = k.followLineLengthMm;
         JsonArray legs = doc["legs"].to<JsonArray>();
         for (int i = 0; i < SR6_LEG_COUNT; i++) {
             const SR6Leg& l = k.legs[i];
@@ -120,7 +125,6 @@ namespace SR6Json {
             writeVec(leg["axis"].to<JsonArray>(), l.axis);
             leg["hornRadius"] = l.hornRadius;
             leg["hornZeroAngleDeg"] = l.hornZeroAngleDeg;
-            if (l.hasPulseWindow && !keepOut) doc["version"] = 2;
             writeWindows(leg, l);
             leg["linkLength"] = l.linkLength;
             writeVec(leg["platformJoint"].to<JsonArray>(), l.platformJoint);
@@ -140,7 +144,9 @@ namespace SR6Json {
         using namespace SR6Math;
         auto frame = json["frame"], receiver = json["receiver"], axes = receiver["axes"];
         auto t = json["tcode"], legs = json["legs"], servo = json["servo"];
-        if ((json["version"] != 1 && json["version"] != 2 && json["version"] != 3) || json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
+        if ((json["version"] != 1 && json["version"] != 2 && json["version"] != 3 && json["version"] != 4) ||
+            (json["version"] != 4 && !json["followLine"].isUnbound()) ||
+            json["units"] != "mm" || !legs.is<JsonArrayConst>() || legs.size() != 6 ||
             !vector(frame["strokeDir"], k.strokeDir, true) || !vector(frame["upDir"], k.upDir, true) ||
             !vector(frame["surgeDir"], k.surgeDir, true) || !vector(frame["swayDir"], k.swayDir, true) ||
             !vector(frame["pitchAxis"], k.pitchAxis, true) || !vector(frame["rollAxis"], k.rollAxis, true) ||
@@ -162,6 +168,18 @@ namespace SR6Json {
         if (!t["twistHalfDeg"].isUnbound() && (!number(t["twistHalfDeg"], k.twistHalfDeg) ||
             k.twistHalfDeg == 0 || fabsf(k.twistHalfDeg) > 360)) return false;
         if (k.compensateTwist && t["twistHalfDeg"].isUnbound()) return false;
+        if (json["version"] == 4) {
+            auto followLine = json["followLine"];
+            if (!followLine.is<JsonObjectConst>() || !followLine["enabled"].is<bool>() ||
+                !vector(followLine["baseMm"], k.followLineBaseMm) ||
+                !number(followLine["lengthMm"], k.followLineLengthMm) ||
+                k.followLineLengthMm < 0 || k.followLineLengthMm > 1000) return false;
+            k.followLineEnabled = followLine["enabled"].as<bool>();
+        } else {
+            k.followLineEnabled = false;
+            k.followLineBaseMm = {0, 0, 0};
+            k.followLineLengthMm = 0;
+        }
         if (!servo.isUnbound()) {
             if (!servo["maxServoRangeDeg"].is<int>() || !servo["zeroUs"].is<JsonArrayConst>() ||
                 servo["zeroUs"].size() != 6) return false;
@@ -213,6 +231,6 @@ namespace SR6Json {
                 !readBoxes(collision["probes"], k.probes, k.probeCount, SR6_MAX_PROBES, false)) return false;
         }
         k.finalize();
-        return k.validHome();
+        return k.validHome() && SR6FollowLine::configValid(k);
     }
 }

@@ -273,6 +273,8 @@ private:
     int m_pitchRightServo_Int = -1;
 
     SR6Output m_sr6Output;
+    SR6Pose m_sr6FollowPose{};
+    bool m_sr6FollowPoseKnown = false;
     Axis m_sr6Frame{0, Axis::Mode::Switch};
     bool m_sr6Global = false;
     bool m_sr6Transition = false;
@@ -344,8 +346,16 @@ private:
         motion.global = m_sr6Frame.getPosition() == 9999;
         motion.hold = {};
         motion.ramping = false;
+        motion.followLinePlanned = false;
+        motion.followLineAdmitted = false;
+        motion.followLineLimited = false;
+        motion.followLineHold = nullptr;
+        motion.followLineOffsetScale = motion.followLineAngleScale = motion.followLineLengthScale = 1.0f;
+        motion.followLineU = 0.0f;
+        const bool followLine = k.followLineEnabled;
+        if (!followLine) m_sr6FollowPoseKnown = false;
         if (calibration || !advanced) motion.hasTarget = false;
-        bool coupled = advanced && k.compensateTwist;
+        bool coupled = advanced && (k.compensateTwist || followLine);
         if (m_sr6StopGeneration != m_tcode->stopGeneration()) {
             motion.hold = {"DSTOP"};
             m_sr6StopGeneration = m_tcode->stopGeneration();
@@ -369,6 +379,7 @@ private:
                 if (!coupled && !twistStopped()) {
                     int twist = readTwist();
                     m_sr6Output.us[6] = twist / 5;
+                    SettingsHandler::sr6LastTwist = twist;
                     return twist;
                 }
                 return -2;
@@ -376,7 +387,15 @@ private:
             m_sr6Stopped = false;
             motion.hold = {};
         }
+        if (followLine && (!advanced || calibration || !positionalTwist())) {
+            motion.hold = {calibration ? "Follow-line unavailable in calibration" :
+                !advanced ? "Follow-line requires advanced kinematics" : "Follow-line requires positional twist"};
+            motion.followLineHold = motion.hold.reason;
+            m_sr6FollowPoseKnown = false;
+            return -2;
+        }
         if (!calibration && (SettingsHandler::sr6ResetMotion || advanced != m_sr6Advanced)) {
+            m_sr6FollowPoseKnown = false;
             // Reset buffered commands and live interpolation, not just the instantaneous position.
             for (Axis* axis : {stroke, surge, sway, roll, pitch}) *axis = Axis(TCODE_MID);
             resetTwist();
@@ -395,7 +414,7 @@ private:
             holdTwist ? (m_sr6Output.initialized ? m_sr6Output.us[6] * 5 : TCODE_MID) : readTwist();
         if (coupled) r0 -= r0 % 5;
         us[6] = r0 / 5;
-        if (!calibration && !m_sr6Transition && !coupled) m_sr6Output.us[6] = us[6];
+        if (!calibration && !m_sr6Transition && !coupled && !followLine) m_sr6Output.us[6] = us[6];
         if (calibration) {
             for (int i = 0; i < SR6_LEG_COUNT; i++) us[i] = SettingsHandler::sr6CalibrationUs[i];
         } else if (advanced) {
@@ -405,10 +424,28 @@ private:
                 return -2;
             }
             cmd = m_sr6Transition ? SR6Command{} :
-                k.commandFromTCode(strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
+                k.commandFromTCode(followLine ? 5000 : strokeTcode, surgeTCode, swayTCode, rollTcode, pitchTcode,
                     m_settingsFactory->getInverseStroke(), m_settingsFactory->getInversePitch(), r0);
-            cmd.global = global;
-            if (!k.solvePulses(cmd, us, &motion.hold)) {
+            cmd.global = followLine ? false : global;
+            if (followLine) {
+                const float u = m_sr6Transition ? 0.0f :
+                    fmaxf(0.0f, fminf(1.0f, (float)strokeTcode / 9999.0f));
+                SR6FollowLine::Plan plan = SR6FollowLine::plan(k, cmd, u);
+                motion.followLinePlanned = plan.planned;
+                motion.followLineAdmitted = plan.admitted;
+                motion.followLineLimited = plan.limited;
+                motion.followLineHold = plan.hold;
+                motion.followLineOffsetScale = plan.offsetScale;
+                motion.followLineAngleScale = plan.angleScale;
+                motion.followLineLengthScale = plan.lengthScale;
+                motion.followLineU = u;
+                if (!plan.admitted) {
+                    motion.hold = {plan.hold ? plan.hold : "Follow-line plan rejected"};
+                    warnSR6("Follow-line stroke rejected; holding all six arms");
+                    return -2;
+                }
+                for (int i = 0; i < SR6_LEG_COUNT; ++i) us[i] = plan.us[i];
+            } else if (!k.solvePulses(cmd, us, &motion.hold)) {
                 if (!coupled) motion.target.twistDeg = cmd.twistDeg;
                 warnSR6("Pose outside reach, travel, arm window or keep-out box; holding all six arms");
                 return coupled || holdTwist ? -2 : r0;
@@ -424,9 +461,63 @@ private:
         }
         bool transition = m_sr6Transition;
         if (!advanced && !calibration && !transition) m_sr6Output.initialized = false;
-        bool reached = m_sr6Output.advance(us, millis(), calibration || transition || global != m_sr6Global);
+        const bool slow = calibration || transition || global != m_sr6Global;
+        uint32_t now = millis();
+        bool reached = false;
+        if (followLine) {
+            int homeUs[SR6_LEG_COUNT];
+            SR6Command homeCommand{};
+            SR6Pose homePose = k.poseFromCommand(homeCommand);
+            if (!m_sr6Output.initialized || !k.solvePulses(homeCommand, homeUs)) {
+                motion.hold = {"Follow-line output unknown"};
+                motion.followLineHold = motion.hold.reason;
+                motion.followLineAdmitted = false;
+                return -2;
+            }
+            if (!m_sr6FollowPoseKnown) {
+                bool atKnownHome = true;
+                for (int i = 0; i < SR6_LEG_COUNT; ++i)
+                    atKnownHome &= m_sr6Output.us[i] == homeUs[i];
+                if (!atKnownHome) {
+                    motion.hold = {"Follow-line output unknown"};
+                    motion.followLineHold = motion.hold.reason;
+                    motion.followLineAdmitted = false;
+                    return -2;
+                }
+                SR6Pose reconstructed;
+                SR6Hold startHold;
+                if (!SR6FollowLine::forwardPose(k, homeUs, homePose, reconstructed, &startHold) ||
+                    !SR6FollowLine::samePose(homePose, reconstructed)) {
+                    motion.hold = {startHold.reason ? startHold.reason : "Cannot establish follow-line start"};
+                    motion.followLineHold = motion.hold.reason;
+                    motion.followLineAdmitted = false;
+                    return -2;
+                }
+                m_sr6FollowPose = reconstructed;
+                m_sr6FollowPoseKnown = true;
+            }
+            int nextOutput[7];
+            m_sr6Output.preview(us, now, slow, nextOutput);
+            SR6Pose nextPose;
+            const char* transitionHold = nullptr;
+            if (!SR6FollowLine::checkPulseTransition(k, m_sr6Output.us, nextOutput,
+                    m_sr6FollowPose, nextPose, transitionHold)) {
+                motion.hold = {transitionHold ? transitionHold : "Follow-line transition rejected"};
+                motion.followLineHold = motion.hold.reason;
+                motion.followLineAdmitted = false;
+                return -2;
+            }
+            reached = m_sr6Output.advance(us, now, slow);
+            m_sr6FollowPose = nextPose;
+            motion.followLineAdmitted = true;
+        } else {
+            reached = m_sr6Output.advance(us, now, slow);
+        }
         writeSR6Servos(m_sr6Output.us);
         memcpy(SettingsHandler::sr6LastUs, m_sr6Output.us, sizeof(SettingsHandler::sr6LastUs));
+        if (!positionalTwist()) SettingsHandler::sr6LastTwist = -1;
+        else if (calibration || transition || coupled) SettingsHandler::sr6LastTwist = m_sr6Output.us[6] * 5;
+        else if (!holdTwist) SettingsHandler::sr6LastTwist = r0;
         motion.ramping = !reached;
         if (advanced && !calibration) {
             motion.target = cmd;

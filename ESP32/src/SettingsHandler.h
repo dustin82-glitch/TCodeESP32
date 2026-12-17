@@ -85,6 +85,7 @@ public:
     static inline bool sr6ResetMotion = false;
     static inline bool sr6AtTarget = false;
     static inline int sr6LastUs[SR6_LEG_COUNT] = {};
+    static inline int sr6LastTwist = -1;
     static inline SR6MotionStatus sr6Motion;
     
     // static bool staticIP;
@@ -723,6 +724,13 @@ public:
     static bool commitSR6(const SR6KinematicsSettings& k) {
             if (!SR6Json::validServo(k) || !k.validHome()) {
                 LogHandler::error(_TAG, "SR6 ZERO or home exceeds travel, link reach or arm window");
+                return false;
+            }
+            if (sr6Ready && (sr6Kinematics.followLineEnabled || k.followLineEnabled) &&
+                !SR6FollowLine::safeConfigHandoff(sr6Kinematics, k, sr6Motion,
+                    m_settingsFactory->getSr6AdvancedKinematics(), sr6CalibrationMode, sr6ResetMotion,
+                    sr6LastUs, sr6LastTwist)) {
+                LogHandler::error(_TAG, "SR6 follow-line changes require settled, known home outputs and centered twist");
                 return false;
             }
             if (sr6LastUs[0] && !k.windowsAllow(sr6LastUs)) {

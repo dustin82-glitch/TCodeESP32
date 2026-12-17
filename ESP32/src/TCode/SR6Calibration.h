@@ -24,23 +24,36 @@ class SR6Calibration {
     }
 
     // Caller holds sr6Mutex. Never infer Home from the calibration target pulses.
+    static bool atKnownHomeOutputs() {
+        if (!SettingsHandler::sr6Ready || SettingsHandler::sr6CalibrationMode ||
+            SettingsHandler::sr6ResetMotion || SettingsHandler::sr6Motion.hold.reason ||
+            SettingsHandler::sr6Motion.ramping)
+            return false;
+        int home[SR6_LEG_COUNT];
+        if (!SettingsHandler::sr6Kinematics.solvePulses({}, home) || !SettingsHandler::sr6LastUs[0])
+            return false;
+        for (int i = 0; i < SR6_LEG_COUNT; ++i)
+            if (SettingsHandler::sr6LastUs[i] != home[i]) return false;
+        return true;
+    }
+
     static bool atHome() {
         const auto& m = SettingsHandler::sr6Motion;
         const auto& c = m.target;
-        return SettingsHandler::sr6Ready && !SettingsHandler::sr6CalibrationMode &&
-            SettingsFactory::getInstance()->getSr6AdvancedKinematics() &&
-            m.hasTarget && !m.hold.reason && !m.ramping && !SettingsHandler::sr6ResetMotion &&
+        return SettingsFactory::getInstance()->getSr6AdvancedKinematics() &&
+            m.hasTarget && atKnownHomeOutputs() &&
             !c.stroke && !c.surge && !c.sway && !c.pitchDeg && !c.rollDeg && !c.twistDeg;
     }
 
     static bool patchGeometry(JsonObject doc, const char* key, JsonVariantConst value) {
+        if (!strcmp(key, "followLine")) return doc[key].set(value);
         if (!strcmp(key, "hornZeroAngleDeg")) {
             if (!value.is<JsonArrayConst>() || value.size() != SR6_LEG_COUNT) return false;
             for (int i = 0; i < SR6_LEG_COUNT; ++i)
                 if (!doc["legs"][i][key].set(value[i])) return false;
             return true;
         }
-        for (const char* section : {"receiver", "tcode", "servo"}) {
+        for (const char* section : {"receiver", "tcode", "servo", "followLine"}) {
             JsonObject fields = doc[section];
             if (!fields[key].isUnbound() && !fields[key].is<JsonObject>())
                 return fields[key].set(value);
@@ -69,16 +82,19 @@ public:
             lock.unlock();
             return reply(doc);
         }
-        if (!atHome()) return reject("Stop streams and return to settled advanced Home first");
         const char* sep = strchr(input, ':');
         char key[32] = {};
         if (!sep || sep == input || sep - input >= (int)sizeof(key) || !sep[1])
             return reject("Use #sr6-geo:<field>:<compact JSON value>");
         memcpy(key, input, sep - input);
         const char* value = sep + 1;
+        const bool followLineObject = !strcmp(key, "followLine") && value[0] == '{';
+        const char* valueEnd = value + strlen(value);
+        while (valueEnd > value && (valueEnd[-1] == ' ' || valueEnd[-1] == '\t')) --valueEnd;
         JsonDocument update;
         // The JSON reader may stop at a closing bracket instead of consuming the whole token.
-        if (strpbrk(value, "{}") || (strchr(value, ']') && strchr(value, ']')[1]) ||
+        if ((followLineObject && valueEnd[-1] != '}') ||
+            (!followLineObject && (strpbrk(value, "{}") || (strchr(value, ']') && strchr(value, ']')[1]))) ||
             deserializeJson(update, value) || update.overflowed() ||
             !patchGeometry(doc.as<JsonObject>(), key, update.as<JsonVariantConst>()) || doc.overflowed())
             return reject("Invalid SR6 field or value");
@@ -87,6 +103,14 @@ public:
         SR6KinematicsSettings& candidate = *owner;
         if (!SR6Json::decode(doc.as<JsonObjectConst>(), candidate))
             return reject("Invalid SR6 geometry, limits or Home");
+        const bool disableOnly = !strcmp(key, "followLine") &&
+            SettingsHandler::sr6Kinematics.followLineEnabled && !candidate.followLineEnabled &&
+            candidate.followLineLengthMm == SettingsHandler::sr6Kinematics.followLineLengthMm &&
+            candidate.followLineBaseMm.x == SettingsHandler::sr6Kinematics.followLineBaseMm.x &&
+            candidate.followLineBaseMm.y == SettingsHandler::sr6Kinematics.followLineBaseMm.y &&
+            candidate.followLineBaseMm.z == SettingsHandler::sr6Kinematics.followLineBaseMm.z;
+        if (!atHome() && !(disableOnly && atKnownHomeOutputs()))
+            return reject("Stop streams and return to settled advanced Home first");
         doc.clear();
         if (!SettingsHandler::commitSR6(candidate)) return false;
         lock.unlock();
@@ -117,18 +141,36 @@ public:
         out["keepOutZone"] = keepOut ? static_cast<const char*>(k.zones[motion.hold.zone].name) : nullptr;
         out["keepOutBoxes"] = k.zoneCount + k.probeCount;
         out["atHome"] = atHome();
+        JsonObject followLine = out["followLine"].to<JsonObject>();
+        followLine["enabled"] = k.followLineEnabled;
+        followLine["planned"] = motion.followLinePlanned;
+        followLine["admitted"] = motion.followLineAdmitted;
+        followLine["limited"] = motion.followLineLimited;
+        followLine["hold"] = motion.followLineHold;
+        followLine["offsetScale"] = motion.followLineOffsetScale;
+        followLine["angleScale"] = motion.followLineAngleScale;
+        followLine["lengthScale"] = motion.followLineLengthScale;
+        followLine["u"] = motion.followLineU;
         out["target"] = nullptr;
         if (advanced && SettingsHandler::sr6Ready && !SettingsHandler::sr6CalibrationMode && motion.hasTarget) {
             using namespace SR6Math;
             const auto& cmd = motion.target;
-            auto pose = k.poseFromCommand(cmd);
-            auto spin = axisAngle({0, 0, 1}, cmd.twistDeg * DEG_TO_RAD_F);
-            auto tcp = add(pose.pos, mul(pose.R, mul(spin, k.tcpOffset)));
-            JsonObject target = out["target"].to<JsonObject>();
-            JsonArray xyz = target["tcp"].to<JsonArray>();
-            xyz.add(tcp.x); xyz.add(tcp.y); xyz.add(tcp.z);
-            target["pitchDeg"] = cmd.pitchDeg;
-            target["rollDeg"] = cmd.rollDeg;
+            SR6Pose pose;
+            bool targetAvailable = true;
+            if (k.followLineEnabled)
+                targetAvailable = motion.followLineAdmitted && SR6FollowLine::makePose(k, cmd, motion.followLineU,
+                    motion.followLineOffsetScale, motion.followLineAngleScale, motion.followLineLengthScale, pose);
+            else
+                pose = k.poseFromCommand(cmd);
+            if (targetAvailable) {
+                auto spin = axisAngle({0, 0, 1}, cmd.twistDeg * DEG_TO_RAD_F);
+                auto tcp = add(pose.pos, mul(pose.R, mul(spin, k.tcpOffset)));
+                JsonObject target = out["target"].to<JsonObject>();
+                JsonArray xyz = target["tcp"].to<JsonArray>();
+                xyz.add(tcp.x); xyz.add(tcp.y); xyz.add(tcp.z);
+                target["pitchDeg"] = cmd.pitchDeg * (k.followLineEnabled ? motion.followLineAngleScale : 1.0f);
+                target["rollDeg"] = cmd.rollDeg * (k.followLineEnabled ? motion.followLineAngleScale : 1.0f);
+            }
         }
         JsonArray legs = out["legs"].to<JsonArray>();
         for (int i = 0; i < 6; ++i) {
@@ -176,6 +218,7 @@ public:
         }
         if (!SettingsHandler::sr6Ready) return reject("Load valid geometry first");
         if (!legStr && !valueStr && !strcmp(action, "enable")) {
+            if (k.followLineEnabled) return reject("Disable follow-line before calibration");
             if (!enabled) {
                 memcpy(pulses, k.zeroUs, sizeof(pulses));
                 enabled = true;
